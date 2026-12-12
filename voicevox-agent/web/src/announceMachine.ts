@@ -35,6 +35,8 @@ export const announceMachine = setup({
     events: {} as AnnounceEvent,
   },
 }).createMachine({
+  // @ts-ignore-next-line: Ignoring TypeScript error for XState layout comment. Adding comments via visualization tools
+  /** @xstate-layout N4IgpgJg5mDOIC5QEMB2qD2BXVBjMAdAJYQA2YAxAMoCqAQgLICSAKgNoAMAuoqAA4ZYRAC5EMqXiAAeiAKwAWAGwEA7LI4aVATkVaATBwCMAZgA0IAJ6JjHZQeOHZhlXtkAOWfoC+X82kw4+ASwWABGALYioqhQFACCAMIJAKIACizJACKcPEggAkKi4pIyCArKahoc2roGJuZWCG6GBOpVWlrybm4cbt6+IP7YeIQhEVFEMdT0zCwA+gBicUwAMlk5kgUiYhJ5pW7GbgTVzfJ6iko6em4NiIaKLeduevKG+iaKKoo+fujDQQJSKRJrFUgB5FYrOY0VKZOIZDZ5LZFXagUpnY5VLHYvS3BCGLoEQxVD7NEz6FQ-QZ-QKEQHAqbgyFzBJghipNYZbLcTaCbbFPaIPQEokqQxuL4XTq2eTyPF6F4ELRfWRqNR6HRi74DIa0gj0kEUJlQpardY8pF8lElIUi5ziyXyaUXOWWRDyDjyAgKxTuC49GwPKm6kb6jBAw3GuYsJgMZJgmjsC38K07G0IYVe+0SxRSj0uvFtUXK8W9NyKH3Bmmh3AYcJ8cjCSDTRisREpwppwVlJSqNrVHT6IxmN0Z+QqVQcByvPQqFTPa56KsBUMAM2QRHIEBbs3b+VTArRiD6siJrg0Wglxk8I8ahmJqkUz1exgrXxehh8A0wEDgkhD+C8p2h7SIgAC0p4dFB0HQdoeIQUqMFIR0xjLv8hAkOQQH8qioEIGcXoqE6UGyLIhyOHigaTg4si5ioHCql0aF6mMkTCNEUDYda3b0S0npPt0FYfC8eL3soHiOPOvS0Sor6yMxoYGjEXFdkeCAVscHhaMYrzOEYGg3KOLxaMcZEErI1ydKR84KUEtb1o2kAqSB6KOAQ17aVohgakoekqPKhL2N5Lqvl8nq2YQ66bk5lrAbhpTEq+7nyMYc6kUYXyunergEM0zzXp4uYeLOX5eEAA */
   id: "announce",
   initial: "idle",
   context: { announcementId: null, serverState: "pending", text: "", message: "" },
