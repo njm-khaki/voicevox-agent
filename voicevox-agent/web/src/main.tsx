@@ -1,12 +1,17 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
+import { useMachine } from "@xstate/react";
 import { createRoot } from "react-dom/client";
 import { api } from "./api/client";
 import { TOPICS, topicById, type Topic } from "./topics";
 import { Devices } from "./devices";
 import { PresenceHistory } from "./history";
 import { speakerIdFromSelection } from "./speaker";
+import { announceMachine, announceStatusView, isAnnounceBusy, type AnnounceEvent } from "./announceMachine";
+import { createLoadMachine, loadData, type LoadEvent } from "./loadMachine";
+import { sendChecked } from "./stateMachine";
 import "./styles.css";
 type Speaker = { name: string; style_id: number; style_name: string };
+const speakersMachine = createLoadMachine<Speaker[]>("speakers");
 
 function Announce() {
   // 固定URLのクエリで初期値を指定できる: /?prompt=...&speaker_id=3&topic=news (speaker_id 未指定ならランダム)
@@ -16,11 +21,25 @@ function Announce() {
   const [speakerId, setSpeakerId] = useState(q.get("speaker_id") ?? "");  // "" = ランダム
   const [selectedTopic, setSelectedTopic] = useState<string | null>(initialTopic?.id ?? null);
   const [useSearch, setUseSearch] = useState(true); // 検索グラウンディングは既定ON (話題によらない)
-  const [speakers, setSpeakers] = useState<Speaker[]>([]);
-  const [status, setStatus] = useState(""); const [text, setText] = useState(""); const [busy, setBusy] = useState(false);
+  // キャラクター一覧の取得状態と、読み上げジョブの状態は別々のステートマシンで管理する
+  // (従来は取得失敗もジョブ進捗と同じ status 文字列に書いており、関心が混ざっていた)
+  const [speakersState, , speakersActor] = useMachine(speakersMachine);
+  const speakers = loadData(speakersState.value, speakersState.context) ?? [];
+  const [job, , jobActor] = useMachine(announceMachine);
+  const jobValue = job.value;
+  const busy = isAnnounceBusy(jobValue);
+  const statusView = announceStatusView(jobValue, job.context);
+  const dispatchSpeakers = (event: LoadEvent<Speaker[]>) => sendChecked(speakersActor, event);
+  const dispatchJob = (event: AnnounceEvent) => sendChecked(jobActor, event);
+  // タブ切替で画面が破棄されたらポーリングを止める (サーバー側の再生は継続する)
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
   useEffect(() => { api.GET("/api/v1/speakers").then(({ data, error }) => {
-    if (error || !data) { setStatus("キャラクター一覧を取得できませんでした。APIサーバーとVOICEVOX Engineの起動を確認してください。"); return; }
-    setSpeakers(data as Speaker[]); }); }, []);
+    if (error || !data) { dispatchSpeakers({ type: "LOAD_FAILED", message: "キャラクター一覧を取得できませんでした。APIサーバーとVOICEVOX Engineの起動を確認してください。" }); return; }
+    dispatchSpeakers({ type: "LOADED", data: data as Speaker[] }); }); }, []);
 
   function selectTopic(t: Topic) {
     setSelectedTopic(t.id);
@@ -33,23 +52,25 @@ function Announce() {
   }
 
   async function submit() {
-    // 作成は 202 で即座に受理され、以後はリソースの状態をポーリングして進捗を表示する
-    const labels: Record<string, string> = { pending: "キュー待ちです", generating: "文章を生成しています", synthesizing: "音声を合成しています", playing: "再生しています", cleaning: "後片付けをしています" };
-    setBusy(true); setText(""); setStatus("受け付けています…");
+    // 作成は 202 で即座に受理され、以後はリソースの状態をポーリングして進捗を表示する。
+    // 進捗は announceMachine のイベントとして dispatch し、表示は状態から導出する
+    if (busy) return;   // 二重送信は状態マシンでも禁止されるが、通常操作ではここで止める
+    dispatchJob({ type: "SUBMIT" });
     const { data, error } = await api.POST("/api/v1/announcements", { body: { prompt, speaker_id: speakerIdFromSelection(speakerId), speed_scale: 1.0, use_search: useSearch } });
-    if (error || !data) { setBusy(false); setStatus("エラーが発生しました。APIサーバーのログを確認してください。"); return; }
+    if (error || !data) { dispatchJob({ type: "SUBMIT_FAILED", message: "エラーが発生しました。APIサーバーのログを確認してください。" }); return; }
     const id = data.id;
+    dispatchJob({ type: "ACCEPTED", announcementId: id });
     for (let poll = 0; poll < 600; poll++) {   // 最大約10分で打ち切る (ワーカー停止時に回り続けないため)
       await new Promise(r => setTimeout(r, 1000));
+      if (!mountedRef.current) return;   // 画面が破棄されていたらポーリング終了 (再生自体はサーバー側で継続)
       const { data: a, error: e2 } = await api.GET("/api/v1/announcements/{announcement_id}", { params: { path: { announcement_id: id } } });
-      if (e2 || !a) { setBusy(false); setStatus("状態を取得できませんでした。APIサーバーの起動を確認してください。"); return; }
-      if (a.state === "completed") { setBusy(false); setText(a.generated_text ?? ""); setStatus("再生が完了しました。音声ファイルは削除済みです。"); return; }
-      if (a.state === "failed" || a.state === "rejected") { setBusy(false); setStatus(`エラーが発生しました（${a.error?.detail ?? "詳細不明"}）。`); return; }
-      setStatus(`${labels[a.state] ?? a.state}…`);
+      if (e2 || !a) { dispatchJob({ type: "POLL_FAILED", message: "状態を取得できませんでした。APIサーバーの起動を確認してください。" }); return; }
+      if (a.state === "completed") { dispatchJob({ type: "POLL_COMPLETED", text: a.generated_text ?? "" }); return; }
+      if (a.state === "failed" || a.state === "rejected") { dispatchJob({ type: "POLL_FAILED", message: `エラーが発生しました（${a.error?.detail ?? "詳細不明"}）。` }); return; }
+      dispatchJob({ type: "POLL_UPDATE", serverState: a.state });
     }
-    setBusy(false); setStatus("処理が完了しませんでした。GET /health でキューの状態を確認してください。");
+    dispatchJob({ type: "POLL_TIMEOUT" });
   }
-  const statusClass = busy ? "status busy" : status.includes("エラー") ? "status error" : status ? "status done" : "status";
   return (<>
     <section className="card">
       <div className="field"><span>話題を選ぶ</span>
@@ -68,13 +89,14 @@ function Announce() {
           <option value="">ランダム</option>
           {speakers.map(s => <option key={s.style_id} value={s.style_id}>{s.name}（{s.style_name}）</option>)}
         </select></label>
+      {speakersState.matches("error") && <p className="field-error">{speakersState.context.message}</p>}
       <label className="check-row">
         <input type="checkbox" checked={useSearch} onChange={e => setUseSearch(e.target.checked)} />
         最新情報を検索してから生成する（ニュース・天気など）
       </label>
       <button className="btn btn-primary" disabled={busy || !prompt} onClick={submit}>{busy ? "処理中…" : "生成して読み上げる"}</button>
-      {status && <p className={statusClass}><span className="dot" />{status}</p>}
-      {text && <blockquote className="generated">{text}</blockquote>}
+      {statusView && <p className={`status ${statusView.tone}`}><span className="dot" />{statusView.message}</p>}
+      {job.matches("completed") && job.context.text && <blockquote className="generated">{job.context.text}</blockquote>}
     </section>
   </>);
 }

@@ -2,7 +2,7 @@
 
 | 項目 | 内容 |
 |---|---|
-| 対象システム | VOICEVOX Agent v2.8.1 |
+| 対象システム | VOICEVOX Agent v2.10.2 |
 | 作成日 | 2026-12-08 |
 | 関連資料 | [詳細設計書](detailed-design.md) / [API設計書](api-design.md) / [DB設計書](database-design.md) / [設計判断記録](adr.md) / [構成図](architecture.png) |
 

@@ -11,9 +11,11 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@xstate/react": "^6.1.0",
     "openapi-fetch": "^0.13.3",
     "react": "^18.3.1",
-    "react-dom": "^18.3.1"
+    "react-dom": "^18.3.1",
+    "xstate": "^5.33.5"
   },
   "devDependencies": {
     "@types/react": "^18.3.12",
@@ -23,5 +25,8 @@
     "typescript": "^5.7.2",
     "vite": "^6.0.3",
     "vitest": "^5.1.2"
+  },
+  "engines": {
+    "node": "^24.0.0"
   }
 }
