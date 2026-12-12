@@ -1,0 +1,419 @@
+"""入退室管理の単体テスト (実ネットワークには接続しない)。"""
+import sys
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from app.presence import (PresenceStore, PresenceTracker, _icmp_checksum,
+                          build_arp_request, format_absence, normalize_mac,
+                          parse_arp_frame)
+
+def test_normalize_mac():
+    assert normalize_mac("AA:BB:CC:DD:EE:FF") == "aa:bb:cc:dd:ee:ff"
+    assert normalize_mac("aa-bb-cc-dd-ee-ff") == "aa:bb:cc:dd:ee:ff"
+    assert normalize_mac("AABBCCDDEEFF") == "aa:bb:cc:dd:ee:ff"
+    assert normalize_mac("aa:bb:cc:dd:ee") is None
+    assert normalize_mac("zz:bb:cc:dd:ee:ff") is None
+    assert normalize_mac("") is None
+
+def test_format_absence():
+    assert format_absence(30) == "わずかな時間"
+    assert format_absence(45 * 60) == "45分"
+    assert format_absence(3 * 3600 + 20 * 60) == "3時間20分"
+    assert format_absence(2 * 3600) == "2時間"
+    assert format_absence(26 * 3600) == "1日と2時間"
+    assert format_absence(None) == ""
+
+def test_tracker_baseline_is_silent():
+    t = PresenceTracker()
+    assert t.observe("m1", True, 100.0) is None    # 初回観測は通知しない
+    assert t.observe("m2", False, 100.0) is None
+
+def test_tracker_leave_after_aging_time():
+    t = PresenceTracker(leave_aging_sec=90)
+    t.observe("m", True, 0.0)
+    assert t.observe("m", False, 30.0) is None
+    assert t.observe("m", False, 60.0) is None     # 不在が60秒ではまだ退出にしない
+    assert t.observe("m", True, 90.0) is None      # 途中で見えたらエージングリセット
+    assert t.observe("m", False, 120.0) is None
+    assert t.observe("m", False, 200.0) is None    # 不在80秒
+    event = t.observe("m", False, 210.0)           # 不在が90秒継続して退出確定
+    assert event == ("left", 120.0)                # 退出時刻は最初に不在だった時刻
+    assert t.observe("m", False, 240.0) is None    # 退出後の不在は通知しない
+
+def test_tracker_return_reports_left_time():
+    t = PresenceTracker(leave_aging_sec=10, return_confirm_scans=1)
+    t.observe("m", True, 0.0)
+    t.observe("m", False, 10.0)
+    assert t.observe("m", False, 20.0) == ("left", 10.0)
+    event = t.observe("m", True, 3610.0)
+    assert event == ("returned", 10.0)             # 外出開始時刻が返る
+
+def test_tracker_return_requires_consecutive_sightings():
+    t = PresenceTracker(leave_aging_sec=10, return_confirm_scans=2)
+    t.observe("m", True, 0.0)
+    t.observe("m", False, 10.0)
+    assert t.observe("m", False, 20.0) == ("left", 10.0)
+    assert t.observe("m", True, 100.0) is None     # 1回だけの検出では復帰しない
+    assert t.observe("m", False, 110.0) is None    # 途中で見えなくなれば仕切り直し
+    assert t.observe("m", True, 120.0) is None
+    assert t.observe("m", True, 130.0) == ("returned", 10.0)   # 2回連続で復帰確定
+
+def test_tracker_seed_restores_state():
+    t = PresenceTracker(return_confirm_scans=1)
+    t.seed("m", present=False, left_at=500.0)      # 再起動前に退出していた状態
+    assert t.observe("m", False, 600.0) is None
+    assert t.observe("m", True, 4100.0) == ("returned", 500.0)
+
+def test_store_persistence_across_instances(tmp_path):
+    db = tmp_path / "presence.db"
+    s1 = PresenceStore(db)
+    d = s1.add_device("aa:bb:cc:dd:ee:ff", "Nojima")
+    s1.set_state("aa:bb:cc:dd:ee:ff", False, 1234.5, 1200.0)
+    s2 = PresenceStore(db)   # コンテナ再起動を模す: 別インスタンスで開き直す
+    devices = s2.list_devices()
+    assert devices[0]["mac"] == "aa:bb:cc:dd:ee:ff" and devices[0]["name"] == "Nojima"
+    state = s2.get_state("aa:bb:cc:dd:ee:ff")
+    assert state["present"] == 0 and state["left_at"] == 1234.5   # 退出時刻も保持される
+    assert s2.delete_device(d["id"]) is True
+    assert s2.list_devices() == []
+    assert s2.delete_device(9999) is False
+
+def test_arp_frame_build_and_parse():
+    src_mac = bytes.fromhex("001122334455")
+    frame = build_arp_request(src_mac, "192.168.1.50", "192.168.1.7")
+    # リクエストは opcode=1 なので parse 対象外
+    assert parse_arp_frame(frame) is None
+    # Reply を組み立てて parse できること
+    reply = bytearray(frame)
+    reply[21] = 2  # opcode low byte -> reply (frame[20:22] の下位)
+    reply[22:28] = bytes.fromhex("aabbccddeeff")       # 送信元MAC
+    reply[28:32] = bytes([192, 168, 1, 7])             # 送信元IP
+    parsed = parse_arp_frame(bytes(reply))
+    assert parsed == ("192.168.1.7", "aa:bb:cc:dd:ee:ff")
+    assert parse_arp_frame(b"\x00" * 10) is None
+
+def test_icmp_checksum_known_value():
+    # RFC 1071 の例に近い既知データで検証 (全ゼロヘッダは 0xFFFF)
+    assert _icmp_checksum(b"\x00" * 8) == 0xFFFF
+    data = bytes.fromhex("08000000 00010001".replace(" ", ""))
+    assert _icmp_checksum(data) != 0
+
+def test_tracker_forget_resets_to_baseline():
+    t = PresenceTracker(leave_aging_sec=10, return_confirm_scans=1)
+    t.observe("m", True, 0.0)
+    t.observe("m", False, 10.0)
+    assert t.observe("m", False, 20.0) == ("left", 10.0)
+    t.forget("m")                                   # デバイス削除
+    assert t.observe("m", True, 30.0) is None       # 再登録後は初回観測として無言
+    assert t.current("m") == (True, None)
+
+def test_tracker_current_unknown_is_none():
+    t = PresenceTracker()
+    assert t.current("unknown") is None
+
+def test_store_duplicate_raises_value_error(tmp_path):
+    import pytest as _pytest
+    s = PresenceStore(tmp_path / "dup.db")
+    s.add_device("aa:bb:cc:dd:ee:ff", "A")
+    with _pytest.raises(ValueError):
+        s.add_device("aa:bb:cc:dd:ee:ff", "B")
+
+# ---------- 監視ループ統合 (セルフレビュー修正の回帰テストを含む) ----------
+
+def _run_loop_until(main_mod, cond, timeout_s=3.0):
+    import asyncio as _aio, time as _t
+    async def run():
+        task = _aio.create_task(main_mod.presence_monitor_loop())
+        try:
+            start = _t.monotonic()
+            while _t.monotonic() - start < timeout_s:
+                if cond():
+                    break
+                await _aio.sleep(0.02)
+        finally:
+            task.cancel()
+    _aio.run(run())
+
+def test_monitor_loop_detects_left_and_returned(monkeypatch, tmp_path, main_mod):
+    store = PresenceStore(tmp_path / "loop.db")
+    store.add_device("aa:bb:cc:dd:ee:10", "タロウ")
+    tracker = PresenceTracker(leave_aging_sec=0.025, return_confirm_scans=1)
+    scans = [{"aa:bb:cc:dd:ee:10"}, set(), set(), set(), {"aa:bb:cc:dd:ee:10"}]
+    idx = {"i": 0}
+    def fake_scan(subnet=None):
+        s = scans[min(idx["i"], len(scans) - 1)]
+        idx["i"] += 1
+        return set(s)
+    announced = []
+    async def fake_announce(name, kind, absence):
+        announced.append((name, kind, absence))
+    monkeypatch.setattr(main_mod, "presence_store", store)
+    monkeypatch.setattr(main_mod, "presence_tracker", tracker)
+    monkeypatch.setattr(main_mod, "scan_present_macs", fake_scan)
+    monkeypatch.setattr(main_mod, "_announce_presence", fake_announce)
+    monkeypatch.setattr(main_mod, "PRESENCE_SCAN_INTERVAL_SEC", 0.02)
+    _run_loop_until(main_mod, lambda: len(announced) >= 2)
+    assert [k for _, k, _ in announced] == ["left", "returned"]
+    assert announced[0][0] == "タロウ"
+    assert announced[1][2] is not None and announced[1][2] >= 0   # 外出時間が算出される
+    assert store.list_devices()[0]["present"] == 1                # 最終状態が永続化される (SQLiteは 0/1)
+
+def test_monitor_loop_persists_absent_baseline(monkeypatch, tmp_path, main_mod):
+    # 初回観測が「不在」のデバイスも状態を永続化する (再起動で外出時間の起点が消えない)
+    store = PresenceStore(tmp_path / "base.db")
+    store.add_device("aa:bb:cc:dd:ee:11", "ジロウ")
+    monkeypatch.setattr(main_mod, "presence_store", store)
+    monkeypatch.setattr(main_mod, "presence_tracker", PresenceTracker())
+    monkeypatch.setattr(main_mod, "scan_present_macs", lambda subnet=None: set())
+    monkeypatch.setattr(main_mod, "PRESENCE_SCAN_INTERVAL_SEC", 0.02)
+    _run_loop_until(main_mod, lambda: store.get_state("aa:bb:cc:dd:ee:11") is not None)
+    st = store.get_state("aa:bb:cc:dd:ee:11")
+    assert st is not None and not st["present"] and st["left_at"] is not None
+
+def test_announce_presence_retries_then_enqueues(monkeypatch, main_mod):
+    import asyncio as _aio
+    from types import SimpleNamespace
+    calls = {"n": 0}
+    submitted = []
+    async def flaky(name, style):
+        calls["n"] += 1
+        if calls["n"] < 3:
+            raise RuntimeError("down")
+        return SimpleNamespace(style_id=3, name="ずんだもん", style_name="ノーマル")
+    class FakeQueue:
+        def submit(self, job):
+            submitted.append(job)
+            return 0
+    async def no_sleep(sec):
+        pass
+    monkeypatch.setattr(main_mod, "resolve_auto_speaker", flaky)
+    monkeypatch.setattr(main_mod, "queue", FakeQueue())
+    monkeypatch.setattr(_aio, "sleep", no_sleep)
+    _aio.run(main_mod._announce_presence("タロウ", "left", None))
+    assert calls["n"] == 3 and len(submitted) == 1
+    assert submitted[0].preset_text == "タロウさん、いってらっしゃいなのだ"
+
+def test_announce_presence_returned_text_includes_duration(monkeypatch, main_mod):
+    import asyncio as _aio
+    from types import SimpleNamespace
+    submitted = []
+    async def ok_resolve(name, style):
+        return SimpleNamespace(style_id=3, name="ずんだもん", style_name="ノーマル")
+    class FakeQueue:
+        def submit(self, job):
+            submitted.append(job)
+            return 0
+    monkeypatch.setattr(main_mod, "resolve_auto_speaker", ok_resolve)
+    monkeypatch.setattr(main_mod, "queue", FakeQueue())
+    _aio.run(main_mod._announce_presence("タロウ", "returned", 3661))
+    assert submitted[0].preset_text == "タロウさん、おかえりなのだ。外出時間は1時間1分だったのだ"
+
+def test_announce_presence_gives_up_without_raising(monkeypatch, main_mod):
+    import asyncio as _aio
+    calls = {"n": 0}
+    submitted = []
+    async def always_fail(name, style):
+        calls["n"] += 1
+        raise RuntimeError("down")
+    class FakeQueue:
+        def submit(self, job):
+            submitted.append(job)
+            return 0
+    async def no_sleep(sec):
+        pass
+    monkeypatch.setattr(main_mod, "resolve_auto_speaker", always_fail)
+    monkeypatch.setattr(main_mod, "queue", FakeQueue())
+    monkeypatch.setattr(_aio, "sleep", no_sleep)
+    _aio.run(main_mod._announce_presence("タロウ", "left", None))   # 例外で落ちないこと
+    assert calls["n"] == 3 and submitted == []
+
+def test_delete_device_forgets_tracker(client, main_mod):
+    mac = "aa:bb:cc:dd:ee:12"
+    r = client.post("/api/v1/devices", json={"mac": mac, "name": "サブロウ"})
+    assert r.status_code == 201
+    main_mod.presence_tracker.observe(mac, True, 1000.0)
+    assert main_mod.presence_tracker.is_known(mac)
+    r = client.delete(f"/api/v1/devices/{r.json()['id']}")
+    assert r.status_code == 204
+    assert not main_mod.presence_tracker.is_known(mac)   # 再登録時に古い状態を持ち越さない
+
+def test_arp_scan_sends_via_sendto_and_collects_reply(monkeypatch):
+    import socket as _socket, struct
+    from app import presence
+    eth = bytes.fromhex("aaaaaaaaaaaa") + bytes.fromhex("bbbbbbbbbbbb") + struct.pack("!H", 0x0806)
+    arp = (struct.pack("!HHBBH", 1, 0x0800, 6, 4, 2) + bytes.fromhex("bbbbbbbbbbbb")
+           + _socket.inet_aton("192.168.1.99") + bytes.fromhex("aaaaaaaaaaaa")
+           + _socket.inet_aton("192.168.1.50"))
+    reply = eth + arp
+    sent = []
+    class FakeSock:
+        def __init__(self, *a, **k):
+            self.n = 0
+        def bind(self, addr):
+            pass
+        def settimeout(self, t):
+            pass
+        def sendto(self, data, addr):
+            sent.append((data, addr))
+        def recv(self, buf):
+            self.n += 1
+            if self.n == 1:
+                return reply
+            raise _socket.timeout()
+        def close(self):
+            pass
+    monkeypatch.setattr(presence.socket, "socket", FakeSock)
+    found = presence._arp_scan_sync("eth0", "192.168.1.50",
+                                    bytes.fromhex("aaaaaaaaaaaa"), ["192.168.1.99"], timeout=0.3)
+    assert found == {"192.168.1.99": "bb:bb:bb:bb:bb:bb"}
+    assert len(sent) == 2 and sent[0][1] == ("eth0", 0)   # 2パス送信し、sendto で宛先を明示している
+
+def test_arp_scan_tolerates_send_errors(monkeypatch):
+    import socket as _socket
+    from app import presence
+    class FlakySock:
+        def __init__(self, *a, **k): pass
+        def bind(self, addr): pass
+        def settimeout(self, t): pass
+        def sendto(self, data, addr): raise OSError("No buffer space available")
+        def recv(self, buf): raise _socket.timeout()
+        def close(self): pass
+    monkeypatch.setattr(presence.socket, "socket", FlakySock)
+    # 全送信が失敗しても例外にならず、空の結果を返す (監視ループを止めない)
+    assert presence._arp_scan_sync("eth0", "192.168.1.50", b"\xaa" * 6,
+                                   ["192.168.1.1", "192.168.1.2"], timeout=0.2) == {}
+
+def test_scan_falls_back_to_arp_table_when_raw_sockets_denied(monkeypatch):
+    from app import presence
+    monkeypatch.setattr(presence, "detect_lan", lambda: ("wlan0", "192.168.1.50", "aa:aa:aa:aa:aa:aa", 24))
+    def deny(*a, **k): raise PermissionError("Operation not permitted")
+    monkeypatch.setattr(presence, "_arp_scan_tool_sync", deny)
+    monkeypatch.setattr(presence, "_arp_scan_sync", deny)
+    monkeypatch.setattr(presence, "_ping_sweep_sync", deny)
+    monkeypatch.setattr(presence, "_read_arp_table",
+                        lambda: {"192.168.1.99": "bb:bb:bb:bb:bb:bb", "10.0.0.5": "cc:cc:cc:cc:cc:cc"})
+    # サブネット内のエントリだけが採用され、例外にならない
+    assert presence.scan_present_macs() == {"bb:bb:bb:bb:bb:bb"}
+
+ARP_SCAN_SAMPLE = """Interface: wlo1, type: EN10MB, MAC: 6c:4c:bc:18:ba:0d, IPv4: 192.168.0.50
+Starting arp-scan 1.10.0 with 256 hosts (https://github.com/royhills/arp-scan)
+192.168.0.1\t6c:4c:bc:18:ba:0d\t(Unknown)
+192.168.0.15\t4e:e5:7b:e1:28:1e\t(Unknown: locally administered)
+192.168.0.15\t4e:e5:7b:e1:28:1e\t(Unknown: locally administered) (DUP: 2)
+
+3 packets received by filter, 0 packets dropped by kernel
+Ending arp-scan 1.10.0: 256 hosts scanned in 2.318 seconds (110.44 hosts/sec). 3 responded
+"""
+
+def test_parse_arp_scan_output():
+    from app.presence import parse_arp_scan_output
+    assert parse_arp_scan_output(ARP_SCAN_SAMPLE) == {
+        "192.168.0.1": "6c:4c:bc:18:ba:0d",
+        "192.168.0.15": "4e:e5:7b:e1:28:1e",
+    }
+    assert parse_arp_scan_output("") == {}
+
+def test_scan_uses_arp_scan_tool(monkeypatch):
+    from app import presence
+    monkeypatch.setattr(presence, "detect_lan", lambda: ("wlo1", "192.168.0.50", "aa:aa:aa:aa:aa:aa", 24))
+    monkeypatch.setattr(presence, "_arp_scan_tool_sync",
+                        lambda iface, network: {"192.168.0.15": "4e:e5:7b:e1:28:1e"})
+    monkeypatch.setattr(presence, "_read_arp_table", lambda: {})
+    assert presence.scan_present_macs() == {"4e:e5:7b:e1:28:1e"}
+
+def test_scan_falls_back_to_python_when_tool_unavailable(monkeypatch):
+    from app import presence
+    def missing(iface, network): raise FileNotFoundError("arp-scan not found")
+    monkeypatch.setattr(presence, "detect_lan", lambda: ("wlo1", "192.168.0.50", "aa:aa:aa:aa:aa:aa", 24))
+    monkeypatch.setattr(presence, "_arp_scan_tool_sync", missing)
+    monkeypatch.setattr(presence, "_arp_scan_sync",
+                        lambda *a, **k: {"192.168.0.20": "5e:f5:36:80:97:0e"})
+    monkeypatch.setattr(presence, "_read_arp_table", lambda: {})
+    assert presence.scan_present_macs() == {"5e:f5:36:80:97:0e"}
+
+def test_default_iface_picks_lowest_metric():
+    from app.presence import _default_iface
+    route = ("Iface\tDestination\tGateway\tFlags\tRefCnt\tUse\tMetric\tMask\n"
+             "eth0\t00000000\t0101A8C0\t0003\t0\t0\t600\t00000000\n"
+             "wlan0\t00000000\t0101A8C0\t0003\t0\t0\t100\t00000000\n"
+             "wlan0\t0001A8C0\t00000000\t0001\t0\t0\t0\t00FFFFFF\n")
+    assert _default_iface(route) == "wlan0"
+    assert _default_iface("Iface\tDestination\n") is None
+
+def test_format_absence_years():
+    assert format_absence(31536000) == "約1年"          # 365日
+    assert format_absence(34560000) == "約1年と1か月"    # 400日
+    assert format_absence(63072000) == "約2年"          # 730日
+    assert format_absence(31449600) == "364日"          # 364日は年表記にしない
+
+def test_put_device_name(client):
+    r = client.post("/api/v1/devices", json={"mac": "aa:bb:cc:dd:ee:20", "name": "旧名"})
+    assert r.status_code == 201
+    did = r.json()["id"]
+    try:
+        r = client.put(f"/api/v1/devices/{did}", json={"name": " 新しい名前 "})
+        assert r.status_code == 200 and r.json()["name"] == "新しい名前"   # 前後の空白は除去される
+        r = client.get(f"/api/v1/devices/{did}")                          # 単体GETでも確認できる
+        assert r.status_code == 200 and r.json()["name"] == "新しい名前"
+    finally:
+        client.delete(f"/api/v1/devices/{did}")
+
+def test_put_device_with_same_mac_ok_and_different_mac_rejected(client):
+    r = client.post("/api/v1/devices", json={"mac": "aa:bb:cc:dd:ee:22", "name": "MAC検証"})
+    did = r.json()["id"]
+    try:
+        r = client.put(f"/api/v1/devices/{did}", json={"name": "同MAC", "mac": "AA-BB-CC-DD-EE-22"})
+        assert r.status_code == 200                                       # 同一MAC (表記違い) は可
+        r = client.put(f"/api/v1/devices/{did}", json={"name": "別MAC", "mac": "aa:bb:cc:dd:ee:99"})
+        assert r.status_code == 400                                       # MACは変更不可
+        r = client.put(f"/api/v1/devices/{did}", json={"name": "不正MAC", "mac": "xyz"})
+        assert r.status_code == 400
+    finally:
+        client.delete(f"/api/v1/devices/{did}")
+
+def test_put_device_not_found_and_patch_removed(client):
+    assert client.put("/api/v1/devices/999999", json={"name": "x"}).status_code == 404
+    assert client.get("/api/v1/devices/999999").status_code == 404
+    r = client.post("/api/v1/devices", json={"mac": "aa:bb:cc:dd:ee:23", "name": "メソッド確認"})
+    did = r.json()["id"]
+    try:
+        assert client.patch(f"/api/v1/devices/{did}", json={"name": "x"}).status_code == 405  # PATCHは廃止
+    finally:
+        client.delete(f"/api/v1/devices/{did}")
+
+def test_put_device_name_validation(client):
+    r = client.post("/api/v1/devices", json={"mac": "aa:bb:cc:dd:ee:21", "name": "検証用"})
+    did = r.json()["id"]
+    try:
+        assert client.put(f"/api/v1/devices/{did}", json={"name": "   "}).status_code == 400
+        assert client.put(f"/api/v1/devices/{did}", json={"name": "あ" * 51}).status_code == 400
+        assert client.put(f"/api/v1/devices/{did}", json={"name": "あ" * 50}).status_code == 200
+    finally:
+        client.delete(f"/api/v1/devices/{did}")
+
+def test_store_list_events_order_limit_filter(tmp_path):
+    store = PresenceStore(tmp_path / "ev.db")
+    store.record_event("aa:bb:cc:dd:ee:01", "父", "left", 1000.0, None)
+    store.record_event("aa:bb:cc:dd:ee:01", "父", "returned", 2000.0, 1000.0)
+    store.record_event("aa:bb:cc:dd:ee:02", "母", "left", 3000.0, None)
+    ev = store.list_events()
+    assert [e["kind"] for e in ev] == ["left", "returned", "left"]      # 新しい順
+    assert [e["kind"] for e in store.list_events(limit=1)] == ["left"]   # limit
+    assert [e["at"] for e in store.list_events(mac="aa:bb:cc:dd:ee:01")] == [2000.0, 1000.0]
+
+def test_announce_presence_neutral_text_for_other_speaker(monkeypatch, main_mod):
+    import asyncio as _aio
+    from types import SimpleNamespace
+    submitted = []
+    async def metan(name, style):
+        return SimpleNamespace(style_id=2, name="四国めたん", style_name="ノーマル")
+    class FakeQueue:
+        def submit(self, job):
+            submitted.append(job)
+            return 0
+    monkeypatch.setattr(main_mod, "resolve_auto_speaker", metan)
+    monkeypatch.setattr(main_mod, "queue", FakeQueue())
+    _aio.run(main_mod._announce_presence("タロウ", "left", None))
+    _aio.run(main_mod._announce_presence("タロウ", "returned", 3661))
+    # ずんだもん以外が「なのだ」を喋らない
+    assert submitted[0].preset_text == "タロウさん、いってらっしゃい"
+    assert submitted[1].preset_text == "タロウさん、おかえりなさい。外出時間は1時間1分でした"
