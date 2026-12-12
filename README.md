@@ -12,17 +12,17 @@ Webアプリで指定したプロンプトの文章を Gemini API で生成し�
 
 ## デモ
 
-![Web画面のデモ](docs/demo.gif)
+![Web画面のデモ](./voicevox-agent/docs/demo.gif)
 
 （実際のWeb画面を操作した録画です。撮影時はモックのVOICEVOX／Geminiに接続しているため、音声と生成文はダミーのものです）
 
 ## 設計資料
 
-- [基本設計書](docs/design.md) — 目的・要件・構成・画面・設定項目
-- [詳細設計書](docs/detailed-design.md) — 状態マシン、実行キュー、プロンプト設計、スケジューラ、入退室管理
-- [API設計書](docs/api-design.md) — リソース設計とエンドポイント仕様（正本は OpenAPI）
-- [DB設計書](docs/database-design.md) — SQLite テーブル定義とライフサイクル
-- [設計判断記録（ADR）](docs/adr.md) — 主要な設計判断の根拠と代替案
+- [基本設計書](./voicevox-agent/docs/design.md) — 目的・要件・構成・画面・設定項目
+- [詳細設計書](./voicevox-agent/docs/detailed-design.md) — 状態マシン、実行キュー、プロンプト設計、スケジューラ、入退室管理
+- [API設計書](./voicevox-agent/docs/api-design.md) — リソース設計とエンドポイント仕様（正本は OpenAPI）
+- [DB設計書](./voicevox-agent/docs/database-design.md) — SQLite テーブル定義とライフサイクル
+- [設計判断記録（ADR）](./voicevox-agent/docs/adr.md) — 主要な設計判断の根拠と代替案
 
 ## クイックスタート
 
@@ -40,7 +40,7 @@ bash scripts/smoke-test.sh # /health と話者一覧を確認
 
 ## 構成
 
-![構成図](docs/architecture.png)
+![構成図](./voicevox-agent/docs/architecture.png)
 （編集用SVG: `docs/architecture.svg`）
 
 ```mermaid
@@ -56,7 +56,7 @@ end
 A -->|③ generateContent<br/>Google検索グラウンディング 既定ON| G[Gemini API<br/>外部]
 ```
 
-主要な決定事項（根拠の詳細は [設計判断記録](docs/adr.md)）:
+主要な決定事項（根拠の詳細は [設計判断記録](./voicevox-agent/docs/adr.md)）:
 
 | 項目 | 決定 |
 |---|---|
@@ -97,7 +97,7 @@ URLクエリで初期値を指定することもできます: `http://<固定IP>
 
 ## 仕組みの要点
 
-詳細は [詳細設計書](docs/detailed-design.md) を参照してください。
+詳細は [詳細設計書](./voicevox-agent/docs/detailed-design.md) を参照してください。
 
 ### 状態管理と実行キュー
 
