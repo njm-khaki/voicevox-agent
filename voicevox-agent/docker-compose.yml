@@ -1,0 +1,68 @@
+name: voicevox-agent
+services:
+  voicevox:
+    image: voicevox/voicevox_engine:cpu-latest
+    container_name: voicevox-engine
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:50021:50021"   # Engineは原則ローカル+内部通信のみ。LAN公開しない
+    healthcheck:
+      # Engineイメージに python3/curl がある保証がないため、bash の /dev/tcp で疎通だけ確認する
+      test: ["CMD-SHELL", "bash -c 'echo > /dev/tcp/127.0.0.1/50021'"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+
+  api:
+    build: ./api
+    container_name: voicevox-agent-api
+    restart: unless-stopped
+    env_file:
+      - path: .env
+        required: false   # .env が無くても起動はできる (Gemini未設定時は読み上げジョブがエラーになる)
+    # LAN内の端末 (MACアドレス) を監視するため、ホストのネットワークを直接使う。
+    # これにより API はホストの :8000 で待ち受け、VOICEVOX へは 127.0.0.1:50021 で接続する
+    network_mode: host
+    cap_add:
+      - NET_RAW   # ARPスキャン (AF_PACKET) / ICMP に必要
+    environment:
+      VOICEVOX_URL: "http://127.0.0.1:50021"
+      PRESENCE_DB_PATH: "/data/presence.db"
+      AUDIO_TMP_DIR: "/tmp/audio"
+      # ホストの PulseAudio/PipeWire 経由でホスト接続スピーカーから再生する
+      PULSE_SERVER: "unix:/run/pulse/native"
+      PLAYBACK_COMMAND: "paplay"   # paplay | aplay に切替可
+    depends_on:
+      voicevox:
+        condition: service_healthy
+    # host ネットワークのためポート公開は不要 (8000 で直接待ち受ける)。Swagger: http://<固定IP>:8000/docs
+    devices:
+      - /dev/snd:/dev/snd
+    group_add:
+      - audio
+    volumes:
+      # ホストのユーザーセッションの Pulse ソケットを共有する (UID 1000 前提。違う場合は README 参照)
+      - /run/user/1000/pulse:/run/pulse:rw
+      # 永続データ (デバイス登録・退出時刻)。名前付きボリュームでコンテナ再作成後も保持される
+      - voicevox-agent-data:/data
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health')"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+  web:
+    build: ./web
+    container_name: voicevox-agent-web
+    restart: unless-stopped
+    depends_on: [api]
+    extra_hosts:
+      # api が host ネットワークのため、nginx からはホスト経由で接続する (Docker 20.10+)
+      - "host.docker.internal:host-gateway"
+    ports:
+      - "${WEB_PORT:-8080}:80"    # 固定URL: http://<固定IP>:8080/?prompt=...&speaker_id=3
+
+volumes:
+  voicevox-agent-data:

@@ -1,0 +1,8 @@
+.env
+__pycache__/
+web/node_modules/
+web/dist/
+*.wav
+*.tsbuildinfo
+.venv-test/
+.pytest_cache/
