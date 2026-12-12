@@ -2,7 +2,7 @@
 
 | 項目 | 内容 |
 |---|---|
-| 対象システム | VOICEVOX Agent v2.8.1 |
+| 対象システム | VOICEVOX Agent v2.10.2 |
 | 関連資料 | [基本設計書](design.md) / [API設計書](api-design.md) / [DB設計書](database-design.md) / [設計判断記録](adr.md) |
 
 ## 1. ジョブ状態マシン（`api/app/state_machine.py`）
@@ -126,3 +126,18 @@ Webの入力をそのまま渡さず、以下の3層に分離して Gemini へ�
 | 処理中の外部エラー | ジョブを FAILED とし、`error: {status, detail}` として状態取得で返す（HTTPの受理応答自体は 202 のまま） |
 | 再生失敗 | 状態は FAILED、後片付けは必ず実行し、次のジョブの処理は継続する |
 | 監視・スケジューラの例外 | ループ全体を落とさずログに記録し、次周期で再試行する |
+
+## 7. Webクライアントの状態管理（`web/src/`）
+
+非同期処理の状態は XState v5 のステートマシンで管理する。XState が既定で黙って無視する不正な遷移は、`sendChecked`（`stateMachine.ts`）が `snapshot.can(event)` で確認し、`InvalidTransitionError` で即座に失敗させる（API側と同じ「組み立てミスの早期検出」方針）。
+
+| 対象 | 実装 | 状態 |
+|---|---|---|
+| 読み上げジョブの進捗 | `announceMachine.ts` | idle → submitting → polling（サーバー状態を保持）→ completed / failed。処理中の再送信（SUBMIT）は許可しない |
+
+![Webクライアント状態遷移図](web-state-machine.png)
+| 一覧データの取得 | `loadMachine.ts` の `createLoadMachine<T>` | loading / ready / error。再取得中・エラー時も前回データ（previous）を表示し続ける。画面ごとに名前付きインスタンスを生成する |
+
+- 読み上げ画面では、キャラクター一覧の取得状態とジョブ進捗を別々のマシンで管理する（取得失敗をジョブ進捗の表示領域に書かない）
+- エラー表示の判定はメッセージ文字列の部分一致ではなく状態の種別で行う
+- フォーム入力値そのもの（プロンプト、MAC、氏名など）は状態マシンの対象外とし、通常の `useState` で持つ。通知表示は種別（info / error）付きの値として保持する

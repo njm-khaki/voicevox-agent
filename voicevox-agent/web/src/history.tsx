@@ -1,4 +1,7 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { useMachine } from "@xstate/react";
+import { createLoadMachine, isLoading, loadData, type LoadEvent } from "./loadMachine";
+import { sendChecked } from "./stateMachine";
 import { api } from "./api/client";
 
 export type PresenceEvent = {
@@ -25,20 +28,29 @@ export function describeEvent(e: PresenceEvent): string {
   return "";
 }
 
+const historyMachine = createLoadMachine<PresenceEvent[]>("presenceHistory");
+
 export function PresenceHistory() {
-  const [events, setEvents] = useState<PresenceEvent[]>([]);
+  // 取得状態 (取得中 / 取得済み / エラー) はステートマシンで管理する。
+  // 取得中・エラー時も前回の一覧は表示し続ける (previous に保持)
+  const [eventsState, , eventsActor] = useMachine(historyMachine);
+  const eventsValue = eventsState.value;
+  const events = loadData(eventsValue, eventsState.context) ?? [];
+  const dispatchEvents = (event: LoadEvent<PresenceEvent[]>) => sendChecked(eventsActor, event);
   const [devices, setDevices] = useState<Device[]>([]);
   const [deviceId, setDeviceId] = useState<string>("");
-  const [error, setError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(false);
 
+  const loadSeqRef = useRef(0);
   async function load(id: string) {
-    setLoading(true); setError(null);
+    // 端末フィルタを素早く切り替えたとき、古いリクエストの応答が
+    // 新しい結果を上書きしないよう、最新の取得だけを反映する
+    const seq = ++loadSeqRef.current;
+    dispatchEvents({ type: "LOAD" });
     const query = id ? { limit: 100, device_id: Number(id) } : { limit: 100 };
     const { data, error: err } = await api.GET("/api/v1/presence/events", { params: { query } });
-    setLoading(false);
-    if (err || !data) { setError("履歴の取得に失敗しました"); return; }
-    setEvents(data as PresenceEvent[]);
+    if (seq !== loadSeqRef.current) return;
+    if (err || !data) { dispatchEvents({ type: "LOAD_FAILED", message: "履歴の取得に失敗しました" }); return; }
+    dispatchEvents({ type: "LOADED", data: data as PresenceEvent[] });
   }
 
   useEffect(() => {
@@ -59,10 +71,10 @@ export function PresenceHistory() {
             {devices.map(d => <option key={d.id} value={d.id}>{d.name}</option>)}
           </select>
         </label>
-        <button className="btn btn-sm" onClick={() => load(deviceId)} disabled={loading}>{loading ? "取得中…" : "更新"}</button>
+        <button className="btn btn-sm" onClick={() => load(deviceId)} disabled={isLoading(eventsValue)}>{isLoading(eventsValue) ? "取得中…" : "更新"}</button>
       </div>
-      {error && <p className="notice error">{error}</p>}
-      {!error && events.length === 0 && !loading && <p className="empty">履歴はまだありません。</p>}
+      {eventsState.matches("error") && <p className="notice error">{eventsState.context.message}</p>}
+      {eventsState.matches("ready") && events.length === 0 && <p className="empty">履歴はまだありません。</p>}
       <ul className="rows">
         {events.map(e => (
           <li key={e.id} className="row-card">

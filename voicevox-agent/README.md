@@ -8,7 +8,7 @@ Webアプリで指定したプロンプトの文章を Gemini API で生成し�
 - **毎朝の目覚まし**: 毎日7:00に、挨拶と今日の主要ニュースを自動で読み上げます（話者は毎回ランダムなキャラクター）
 - **入退室アナウンス**: 登録した端末（スマホ等）の在席を監視し、「いってらっしゃい」「おかえり（外出時間つき）」を自動で読み上げます（話者は毎回ランダムなキャラクター）
 
-現在のバージョン: API **v2.8.1**
+現在のバージョン: API **v2.10.2**
 
 ## デモ
 
@@ -30,7 +30,7 @@ Ubuntu と Docker の準備ができている場合は、この順で起動で�
 
 ```bash
 cd ~/voicevox-agent
-cp.env.example.env # GEMINI_API_KEY を設定し、chmod 600.env
+cp .env.example .env # GEMINI_API_KEY を設定し、chmod 600 .env
 ./scripts/check-gemini-key.sh # キーとモデルを先に確認（終了コード 0 が正常）
 docker compose up -d --build
 bash scripts/smoke-test.sh # /health と話者一覧を確認
@@ -104,6 +104,10 @@ URLクエリで初期値を指定することもできます: `http://<固定IP>
 ジョブのライフサイクルは `api/app/state_machine.py` のステートマシンで管理します。
 
 ![読み上げジョブ状態遷移図](docs/state-machine.png)
+
+Webクライアント側は XState v5 で状態を管理します。読み上げ画面のジョブ進捗は `web/src/announceMachine.ts`（idle → submitting → polling → completed / failed）、一覧取得は `web/src/loadMachine.ts` の取得状態マシン（loading / ready / error）で表します。XState が既定で黙って無視する不正な遷移は、`web/src/stateMachine.ts` の `sendChecked` が `InvalidTransitionError` で即座に検出します。エラー表示の判定はメッセージ文字列ではなく状態そのもので行います。マシン定義は Stately の VS Code 拡張で可視化・シミュレーションできます（公式ドキュメント上、拡張は XState v5 を完全にはサポートしていない点に注意）。
+
+![Webクライアント状態遷移図](docs/web-state-machine.png)
 
 - 許可されていない遷移は `InvalidTransitionError` として即座に検出します（処理順序の組み立てミスを隠さない）
 - 受け付けたジョブは実行キューにすべて積まれ（上限なし）、ワーカーが FIFO で1件ずつ処理します。管理の唯一の情報源はカウンタではなくジョブ登録簿です
@@ -233,9 +237,9 @@ VOICEVOX Engine の 50021 は compose 側で `127.0.0.1` バインドのみの�
 ```bash
 # この一式をサーバーへ配置 (例: git clone / scp / USB)
 cd ~/voicevox-agent
-cp.env.example.env
+cp .env.example .env
 nano.env # GEMINI_API_KEY を必ず設定する (発行手順は次項)
-chmod 600.env # APIキーを含むため権限を絞る
+chmod 600 .env # APIキーを含むため権限を絞る
 ```
 
 `.env` の主な項目:
@@ -347,7 +351,7 @@ curl http://localhost:8000/api/v1/speakers # キャラクター・style id 一�
 
 ```bash
 ./scripts/run-tests.sh # バックエンド: 専用 venv (.venv-test) を作って pytest (101件) と mypy 型チェックを実行
-./scripts/run-web-tests.sh # Web: vitest (15件)
+./scripts/run-web-tests.sh # Web: vitest (29件)
 ```
 
 実サービス・実スピーカーには接続しません。モックサーバー（`api/tests/mock_servers.py`、VOICEVOX と Gemini の両方）と再生ダミーで検証します。
@@ -359,7 +363,7 @@ curl http://localhost:8000/api/v1/speakers # キャラクター・style id 一�
 | `api/tests/test_presence.py` | 入退室管理の単体テスト（MAC正規化、外出時間表記（年表記含む）、トラッカーのデバウンス/復帰/状態復元、SQLite永続化、ARPフレームと送信方式） |
 | `api/tests/test_scheduler.py` | 定期タスクの時刻計算と発火ループ（予定前/グレース内/超過/実行済み、HH:MMパース、話者解決のリトライ） |
 | `api/tests/test_api.py` | API統合テスト（202受理と状態ポーリングでの完了確認、Gemini リクエスト形式＝3層プロンプトと認証ヘッダー、検索グラウンディングのON/OFF、再生失敗時の後始末、不正話者400、タイムアウトでジョブが failed＋504、同時3件はキューで直列処理、旧 `POST /announce` の廃止確認、端末CRUDとPUTのMAC不変ルール、話者のランダム既定、長文の分割合成、入退室履歴の取得） |
-| `web/tests/` | MAC・氏名バリデーション、話題プリセットの整合性、履歴表示の整形ヘルパー、話者選択の変換 |
+| `web/tests/` | MAC・氏名バリデーション、話題プリセットの整合性、履歴表示の整形ヘルパー、話者選択の変換、読み上げジョブ／データ取得ステートマシンの遷移と不正遷移の検出 |
 
 ## 5. セキュリティ上の注意
 

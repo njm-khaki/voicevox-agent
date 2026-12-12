@@ -8,7 +8,7 @@ Webアプリで指定したプロンプトの文章を Gemini API で生成し�
 - **毎朝の目覚まし**: 毎日7:00に、挨拶と今日の主要ニュースを自動で読み上げます（話者は毎回ランダムなキャラクター）
 - **入退室アナウンス**: 登録した端末（スマホ等）の在席を監視し、「いってらっしゃい」「おかえり（外出時間つき）」を自動で読み上げます（話者は毎回ランダムなキャラクター）
 
-現在のバージョン: API **v2.4.0**
+現在のバージョン: API **v2.10.2**
 
 ## デモ
 
@@ -30,7 +30,7 @@ Ubuntu と Docker の準備ができている場合は、この順で起動で�
 
 ```bash
 cd ~/voicevox-agent
-cp.env.example .env # GEMINI_API_KEY を設定し、chmod 600.env
+cp .env.example .env # GEMINI_API_KEY を設定し、chmod 600 .env
 ./scripts/check-gemini-key.sh # キーとモデルを先に確認（終了コード 0 が正常）
 docker compose up -d --build
 bash scripts/smoke-test.sh # /health と話者一覧を確認
@@ -41,19 +41,19 @@ bash scripts/smoke-test.sh # /health と話者一覧を確認
 ## 構成
 
 ![構成図](./voicevox-agent/docs/architecture.png)
-（編集用SVG: `docs/architecture.svg`）
+（編集用SVG: `./voicevox-agent/docs/architecture.svg`）
 
 ```mermaid
 flowchart LR
 U[利用者<br/>スマホ / PCブラウザ] -->|① HTTP:8080| W
 subgraph S["サーバーPC: Ubuntu 26.04 LTS GUI / 固定IP 192.168.1.50 / Docker Compose"]
-W[Web: nginx + React SPA（3タブ画面）<br/>:8080 配信・プロキシ] -->|② POST /announcements（202）→状態ポーリング| A[API: FastAPI:8000<br/>3層プロンプト / 状態マシン / 実行キュー / 毎朝7:00目覚まし（話者ランダム） / 入退室監視]
+W[Web: nginx + React SPA（3タブ画面）<br/>:8080 配信・プロキシ] -->|② POST /announcements（202）→状態ポーリング| A[API: FastAPI:8000<br/>3層プロンプト / 状態マシン / 実行キュー / 毎朝7:00目覚まし（話者ランダム） / 入退室監視（arp-scan）]
 A -->|④ /audio_query → /synthesis（文単位で分割）| V[VOICEVOX Engine<br/>:50021 ホスト内のみ]
 A -->|⑤ paplay 再生| P[ホスト PulseAudio / PipeWire] -->|⑥ 音声出力| SP[スピーカー]
 A -->|状態保存| D[(永続データ: voicevox-agent-data<br/>デバイス / 退出時刻 / 履歴)]
 A -.->|⑦ ARPスキャンで監視| L[家庭内LANの登録端末]
 end
-A -->|③ generateContent<br/>Google検索グラウンディング 既定ON| G[Gemini API<br/>外部]
+A -->|③ generateContent<br/>Google検索グラウンディング 既定ON| G[Gemini API<br/>外部（思考系モデル対応）]
 ```
 
 主要な決定事項（根拠の詳細は [設計判断記録](./voicevox-agent/docs/adr.md)）:
@@ -63,7 +63,7 @@ A -->|③ generateContent<br/>Google検索グラウンディング 既定ON| G[G
 | 音声の再生場所 | サーバー側（APIコンテナ → ホストの PulseAudio/PipeWire → スピーカー）。ブラウザ再生ではタブを閉じた時点で「再生完了後に削除」を保証できないため |
 | 音声ファイルの削除 | 状態マシンの `CLEANING` 状態で必ず実行。再生失敗・タイムアウト時も同じ経路を通る |
 | 同時リクエスト | 無制限の実行キュー（FIFO）に積み、ワーカーが1件ずつ処理する。音声ファイルは処理時に初めて作るため、キューに溜まるのは小さなジョブ情報のみ |
-| APIサーバー | Python + FastAPI。Swagger UI（`/docs`）と OpenAPI JSON（`/openapi.json`）を自動公開 |
+| APIサーバー | Python + FastAPI。Swagger UI（`/./voicevox-agent/docs`）と OpenAPI JSON（`/openapi.json`）を自動公開 |
 | Webクライアント | React + TypeScript。API呼び出しは OpenAPI から生成した型（`openapi-typescript` + `openapi-fetch`）を使用。画面スタイルは `web/src/styles.css` で一元管理し、OSのダークモード設定に追従する |
 | VOICEVOX Engine | 公式イメージ `voicevox/voicevox_engine:cpu-latest`、常駐（`restart: unless-stopped`）。ポートは `127.0.0.1:50021` のみ公開し LAN へ晒さない |
 | APIのネットワーク | `network_mode: host`（LAN監視のため）。Webからは `host.docker.internal` 経由で接続 |
@@ -74,7 +74,7 @@ A -->|③ generateContent<br/>Google検索グラウンディング 既定ON| G[G
 主要URL（固定IPを `192.168.1.50` とした場合）:
 
 - Webアプリ: `http://192.168.1.50:8080/`
-- Swagger UI: `http://192.168.1.50:8000/docs`
+- Swagger UI: `http://192.168.1.50:8000/./voicevox-agent/docs`
 - OpenAPI JSON: `http://192.168.1.50:8000/openapi.json`
 - ヘルスチェック: `http://192.168.1.50:8000/health`
 
@@ -103,11 +103,11 @@ URLクエリで初期値を指定することもできます: `http://<固定IP>
 
 ジョブのライフサイクルは `api/app/state_machine.py` のステートマシンで管理します。
 
-```text
-PENDING → GENERATING → SYNTHESIZING → PLAYING → CLEANING → COMPLETED
-│ │ │ │ │
-└ REJECTED └─────────────┴──── FAIL ─┴──────────┴→ FAILED
-```
+![読み上げジョブ状態遷移図](./voicevox-agent/docs/state-machine.png)
+
+Webクライアント側は XState v5 で状態を管理します。読み上げ画面のジョブ進捗は `web/src/announceMachine.ts`（idle → submitting → polling → completed / failed）、一覧取得は `web/src/loadMachine.ts` の取得状態マシン（loading / ready / error）で表します。XState が既定で黙って無視する不正な遷移は、`web/src/stateMachine.ts` の `sendChecked` が `InvalidTransitionError` で即座に検出します。エラー表示の判定はメッセージ文字列ではなく状態そのもので行います。マシン定義は Stately の VS Code 拡張で可視化・シミュレーションできます（公式ドキュメント上、拡張は XState v5 を完全にはサポートしていない点に注意）。
+
+![Webクライアント状態遷移図](./voicevox-agent/docs/web-state-machine.png)
 
 - 許可されていない遷移は `InvalidTransitionError` として即座に検出します（処理順序の組み立てミスを隠さない）
 - 受け付けたジョブは実行キューにすべて積まれ（上限なし）、ワーカーが FIFO で1件ずつ処理します。管理の唯一の情報源はカウンタではなくジョブ登録簿です
@@ -143,9 +143,9 @@ API内蔵のスケジューラが、毎日 **7:00（日本時間）** にジョ�
 
 ### 入退室管理
 
-- 検出: APIコンテナが **ARPスキャン**（サブネット内の全IPへARP要求）を30秒ごとに実行し、登録MACの有無を見ます。ping ではなく ARP なのは、スリープ中のスマホでも ARP には応答しやすいためです
-- 退出判定: 連続3回のスキャンで見えなかったら退出（瞬断やスリープでの誤判定防止）。退出時刻は**最初に見えなかった時刻**を記録します
-- 入室判定: 1回見えたら即入室。退出時刻から外出時間を算出し、分単位に切り捨てて読み上げます（365日以上は「約◯年」表記）
+- 検出: APIコンテナが **arp-scan**（ホスト側での確認にも使うツール）でサブネット内を20秒ごとにスキャンし、登録MACの有無を見ます。ping ではなく ARP なのは、スリープ中のスマホでも ARP には応答しやすいためです。arp-scan が使えない環境では自前実装のARPスキャンに自動で切り替わります
+- 退出判定: **3分間（エージング時間）見えなければ退出**（スキャン回数ではなく時間で判定するため、スリープ中のスマホの無応答が数分続かない限り誤判定しません）。退出時刻は**最初に見えなかった時刻**を記録します
+- 入室判定: **2回連続で見えたら入室**（最大で約20秒遅れますが、電波の揺らぎで入退室を繰り返すフラッピングを防ぎます）。退出時刻から外出時間を算出し、分単位に切り捨てて読み上げます（365日以上は「約◯年」表記）
 - アナウンス（話者は毎回ランダム、定型文をそのまま合成してキュー再生）:
   - 入室時: 「〇〇さん、おかえりなさい。外出時間は〇〇でした」
   - 退出時: 「〇〇さん、いってらっしゃい」
@@ -238,7 +238,7 @@ VOICEVOX Engine の 50021 は compose 側で `127.0.0.1` バインドのみの�
 # この一式をサーバーへ配置 (例: git clone / scp / USB)
 cd ~/voicevox-agent
 cp .env.example .env
-nano .env # GEMINI_API_KEY を必ず設定する (発行手順は次項)
+nano.env # GEMINI_API_KEY を必ず設定する (発行手順は次項)
 chmod 600 .env # APIキーを含むため権限を絞る
 ```
 
@@ -248,14 +248,18 @@ chmod 600 .env # APIキーを含むため権限を絞る
 |---|---|
 | `GEMINI_API_KEY` | Gemini APIキー（必須）。未設定の場合、読み上げジョブが 503 相当のエラーで失敗する（受理自体はされる）。発行手順は下記参照 |
 | `GEMINI_MODEL` | 使用モデル。既定 `gemini-3.8-flash`（キーによって使えるモデルが異なる。使えない場合は変更する） |
-| `MAX_TEXT_CHARS` | 生成文の最大文字数（既定300。長文は読み上げ時間も長くなる） |
+| `GEMINI_MAX_OUTPUT_TOKENS` | 出力トークン上限。既定16384（思考系モデルでは思考もここから消費される） |
+| `GEMINI_THINKING_LEVEL` | 思考レベル（例: `MEDIUM`）。未指定ならモデルの既定（Hydrogen は HIGH）。原稿生成では `MEDIUM` 推奨 |
+| `MAX_TEXT_CHARS` | 生成文の最大文字数（既定1000。長文は読み上げ時間も長くなる。超える場合は文の途中で切らず文末で切り詰める） |
 | `DEFAULT_SPEAKER_ID` | 話者の既定を固定する場合の style id（未設定なら読み上げ依頼ごとにランダム） |
 | `SYNTHESIS_CHUNK_CHARS` | 合成1回あたりの上限文字数（既定100）。長文は文境界で分割して順に合成し、1つの音声に連結する |
 | `WEB_PORT` | Webの公開ポート（既定 8080）。APIは host ネットワークで 8000 固定 |
-| `JOB_TIMEOUT_SEC` | 1ジョブの**処理時間**のタイムアウト秒（既定300）。キュー待ち時間は含めない |
+| `JOB_TIMEOUT_SEC` | 1ジョブの**処理時間**のタイムアウト秒（既定600）。キュー待ち時間は含めない |
 | `SCHEDULE_ENABLED` / `SCHEDULE_TIME` / `SCHEDULE_TIMEZONE` | 定期タスクの有効化（既定true）、実行時刻（既定 `07:00`）、タイムゾーン（既定 `Asia/Tokyo`） |
 | `SCHEDULE_SPEAKER_NAME` / `SCHEDULE_SPEAKER_STYLE` / `SCHEDULE_PROMPT` | 定期タスクの話者の固定（未設定なら毎回ランダム）と、生成プロンプトの上書き |
-| `PRESENCE_ENABLED` / `PRESENCE_SCAN_INTERVAL_SEC` / `PRESENCE_LEAVE_AFTER_MISSES` / `PRESENCE_SUBNET` | 入退室監視の有効化（既定true）、スキャン間隔秒（30）、退出と判断する連続ミス回数（3）、監視サブネット（空=自動検出） |
+| `PRESENCE_ENABLED` / `PRESENCE_SCAN_INTERVAL_SEC` / `PRESENCE_SUBNET` | 入退室監視の有効化（既定true）、スキャン間隔秒（20）、監視サブネット（空=自動検出） |
+| `PRESENCE_LEAVE_AGING_SEC` / `PRESENCE_RETURN_CONFIRM_SCANS` | 退出と判定するまでの不在継続時間・秒（既定180）、入室と判定するまでの連続検出回数（既定2） |
+| `PRESENCE_SCAN_ENGINE` | スキャン方式（既定 `arp-scan`。`python` で自前実装に固定） |
 | `PRESENCE_SPEAKER_NAME` | 入退室アナウンスの話者の固定（未設定なら毎回ランダム） |
 | `CORS_ORIGINS` | ブラウザからAPIを直接叩く送信元だけを許可する（既定 `http://localhost:5173`。通常はWebと同一オリジンなので変更不要） |
 
@@ -313,7 +317,7 @@ curl http://localhost:8000/api/v1/speakers # キャラクター・style id 一�
 
 1. `http://192.168.1.50:8080/` を開く → キャラクターが一覧表示される
 2. 話題チップを選ぶ（またはプロンプトを入力する）→「生成して読み上げる」→ 進捗が表示され、スピーカーから読み上げられ、画面に生成文が出る
-3. `http://192.168.1.50:8000/docs` → Swagger UI からも `POST /api/v1/announcements` を試せる（202が返り、`Location` のURLを GET すると状態が追える）
+3. `http://192.168.1.50:8000/./voicevox-agent/docs` → Swagger UI からも `POST /api/v1/announcements` を試せる（202が返り、`Location` のURLを GET すると状態が追える）
 4. 削除の確認: 再生後に `docker compose exec api ls /tmp/audio` が空であること
 5. 入退室の確認: 「端末登録」タブでスマホを登録し、一覧が「在室中」になること。Wi-Fiを切って約90秒後に「いってらっしゃい」が流れ「外出中」になること。再接続で「おかえり（外出時間つき）」が流れること（話者は毎回ランダム。ずんだもんのときだけ語尾が「なのだ」になる）
 
@@ -338,15 +342,16 @@ curl http://localhost:8000/api/v1/speakers # キャラクター・style id 一�
 - **読み上げが失敗し、エラーに 502「VOICEVOX接続不可」が入る**: `docker compose ps` で voicevox が healthy か確認。初回はモデル読み込みに時間がかかる（start_period 30秒＋リトライ）。
 - **キャラ一覧が空**: Engine起動直後の可能性があるため少し待つ。`curl http://localhost:50021/speakers`（ホストから）でも確認できる。
 - **読み上げがなかなか始まらない**: キューに先行ジョブが溜まっている。`GET /api/v1/announcements/{id}` で自分の状態（キュー待ち／生成中／再生中）、`GET /health` の `queue_waiting` と `active_jobs` で全体の待ち状況が確認できる。順番に再生されるのは正常動作。
-- **読み上げが失敗し、エラーに 504 が入る**: ジョブの処理タイムアウト（`JOB_TIMEOUT_SEC`、既定300秒）。Gemini／VOICEVOX／再生のいずれかが固まっている。`docker compose logs -f api` でジョブの状態遷移ログを見て、どの状態で止まったか切り分ける。
-- **端末が検出されない/誤検出する**: 登録MACが「自宅Wi-Fi用のMAC」か確認する（ランダムMAC設定）。サブネットが /24 でない場合は `.env` の `PRESENCE_SUBNET` を指定する。誤って退出扱いになる場合は `PRESENCE_LEAVE_AFTER_MISSES` を増やす。
+- **読み上げが失敗し、エラーに 504 が入る**: ジョブの処理タイムアウト（`JOB_TIMEOUT_SEC`、既定600秒）。Gemini／VOICEVOX／再生のいずれかが固まっている。`docker compose logs -f api` でジョブの状態遷移ログを見て、どの状態で止まったか切り分ける。
+- **端末が検出されない/誤検出する**: 登録MACが「自宅Wi-Fi用のMAC」か確認する（ランダムMAC設定）。サブネットが /24 でない場合は `.env` の `PRESENCE_SUBNET` を指定する。誤って退出扱いになる場合は `PRESENCE_LEAVE_AGING_SEC` を長くする（例: 300）。
+- **入退室が検出されず、ログに「raw socket が使えません」と出る**: `cap_add` のケイパビリティは root プロセスにしか渡らないため、非root起動の本コンテナでは Dockerfile 側で Python バイナリへ `setcap cap_net_raw+ep` を付与している（v2.5.3〜）。古いイメージの場合は再ビルドする。それでも直らない場合は、最終手段として Dockerfile の `USER appuser` を外して root 起動にする（家庭内LAN前提であれば実害は小さい）
 - **デプロイ前にキーとモデルだけ確認したい**: `./scripts/check-gemini-key.sh`（終了コードの意味は「2-2. 事前チェック」参照）。
 
 ## 4. テスト
 
 ```bash
-./scripts/run-tests.sh # バックエンド: 専用 venv (.venv-test) を作って pytest (87件) と mypy 型チェックを実行
-./scripts/run-web-tests.sh # Web: vitest (15件)
+./scripts/run-tests.sh # バックエンド: 専用 venv (.venv-test) を作って pytest (101件) と mypy 型チェックを実行
+./scripts/run-web-tests.sh # Web: vitest (29件)
 ```
 
 実サービス・実スピーカーには接続しません。モックサーバー（`api/tests/mock_servers.py`、VOICEVOX と Gemini の両方）と再生ダミーで検証します。
@@ -358,7 +363,7 @@ curl http://localhost:8000/api/v1/speakers # キャラクター・style id 一�
 | `api/tests/test_presence.py` | 入退室管理の単体テスト（MAC正規化、外出時間表記（年表記含む）、トラッカーのデバウンス/復帰/状態復元、SQLite永続化、ARPフレームと送信方式） |
 | `api/tests/test_scheduler.py` | 定期タスクの時刻計算と発火ループ（予定前/グレース内/超過/実行済み、HH:MMパース、話者解決のリトライ） |
 | `api/tests/test_api.py` | API統合テスト（202受理と状態ポーリングでの完了確認、Gemini リクエスト形式＝3層プロンプトと認証ヘッダー、検索グラウンディングのON/OFF、再生失敗時の後始末、不正話者400、タイムアウトでジョブが failed＋504、同時3件はキューで直列処理、旧 `POST /announce` の廃止確認、端末CRUDとPUTのMAC不変ルール、話者のランダム既定、長文の分割合成、入退室履歴の取得） |
-| `web/tests/` | MAC・氏名バリデーション、話題プリセットの整合性、履歴表示の整形ヘルパー、話者選択の変換 |
+| `web/tests/` | MAC・氏名バリデーション、話題プリセットの整合性、履歴表示の整形ヘルパー、話者選択の変換、読み上げジョブ／データ取得ステートマシンの遷移と不正遷移の検出 |
 
 ## 5. セキュリティ上の注意
 
