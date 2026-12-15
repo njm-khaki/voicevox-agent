@@ -531,3 +531,13 @@ def test_store_daily_absence_zero_and_absurd_values(tmp_path):
     rows = store.daily_absence()
     assert rows[-1] == {"date": "2026-12-15", "absence_sec": 12 * 3600.0, "count": 2}
     assert sum(r["absence_sec"] for r in rows) == 3660 * 86400.0
+
+
+def test_daily_absence_return_exactly_at_since_counts(tmp_path):
+    from datetime import datetime, timedelta, timezone
+    jst = timezone(timedelta(hours=9))
+    store = PresenceStore(tmp_path / "p.db")
+    base = datetime(2026, 12, 15, 0, 0, tzinfo=jst).timestamp()
+    store.record_event("aa:bb:cc:dd:ee:ff", "野島", "returned", base, 3600)  # 帰宅が since と同時刻
+    rows = store.daily_absence(None, base, base + 86400)
+    assert rows == [{"date": "2026-12-15", "absence_sec": 0, "count": 1}]

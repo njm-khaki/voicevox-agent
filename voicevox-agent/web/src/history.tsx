@@ -144,6 +144,8 @@ function AbsenceChart({ series }: { series: DailyAbsence[] }) {
                   fill="transparent" className="chart-hit"
                   ref={el => { hitRefs.current[i] = el; }}
                   tabIndex={i === focusIndex ? 0 : -1}
+                  role="button"
+                  aria-label={`${Number(d.date.slice(5, 7))}月${Number(d.date.slice(8, 10))}日 外出${formatAbsenceHours(d.absence_sec)}（${d.count}回）`}
                   onMouseEnter={() => setHover(i)}
                   onClick={() => setHover(hover === i ? null : i)}
                   onFocus={() => setHover(i)} onBlur={() => setHover(null)}

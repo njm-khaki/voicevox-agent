@@ -301,7 +301,7 @@ class PresenceStore:
         if mac is not None:
             conditions.append("mac = ?"); params.append(mac)
         if since is not None:
-            conditions.append("at > ?"); params.append(since)          # 帰宅が期間開始より後
+            conditions.append("at >= ?"); params.append(since)         # 帰宅が期間開始以降（履歴APIの since 境界と一致）
         if until is not None:
             conditions.append("at - absence_sec < ?"); params.append(until)  # 退出が期間終了より前
         with self._lock:

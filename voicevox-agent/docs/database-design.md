@@ -2,7 +2,7 @@
 
 | 項目 | 内容 |
 |---|---|
-| 対象システム | VOICEVOX Agent v2.15.6 |
+| 対象システム | VOICEVOX Agent v2.15.7 |
 | 関連資料 | [基本設計書](design.md) / [詳細設計書](detailed-design.md) |
 
 ## 1. 概要

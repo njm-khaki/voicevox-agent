@@ -8,7 +8,7 @@ Webアプリで指定したプロンプトの文章を Gemini API で生成し�
 - **毎朝の目覚まし**: 毎日7:00に、挨拶と今日の主要ニュースを自動で読み上げます（話者は毎回ランダムなキャラクター）。オーナー端末を登録すると、全オーナー端末が外出中の日は目覚ましを実行しません
 - **入退室アナウンス**: 登録した端末（スマホ等）の在席を監視し、「いってらっしゃい」「おかえり（外出時間つき）」を自動で読み上げます（話者は毎回ランダムなキャラクター）
 
-現在のバージョン: API **v2.15.6**
+現在のバージョン: API **v2.15.7**
 
 ![VOICEVOX Agent の機能説明](voicevox-agent/docs/features.png)
 
@@ -359,7 +359,7 @@ curl http://localhost:8000/api/v1/speakers # キャラクター・style id 一�
 ## 4. テスト
 
 ```bash
-./scripts/run-tests.sh # バックエンド: 専用 venv (.venv-test) を作って pytest (116件) と mypy 型チェックを実行
+./scripts/run-tests.sh # バックエンド: 専用 venv (.venv-test) を作って pytest (117件) と mypy 型チェックを実行
 ./scripts/run-web-tests.sh # Web: vitest (47件)
 ```
 
