@@ -417,3 +417,117 @@ def test_announce_presence_neutral_text_for_other_speaker(monkeypatch, main_mod)
     # ずんだもん以外が「なのだ」を喋らない
     assert submitted[0].preset_text == "タロウさん、いってらっしゃい"
     assert submitted[1].preset_text == "タロウさん、おかえりなさい。外出時間は1時間1分でした"
+
+def test_store_owner_status(tmp_path):
+    store = PresenceStore(tmp_path / "presence.db")
+    assert store.owner_status() == {"owners": 0, "home": 0, "unknown": 0}
+    a = store.add_device("aa:bb:cc:dd:ee:41", "オーナーA", is_owner=True)
+    b = store.add_device("aa:bb:cc:dd:ee:42", "オーナーB", is_owner=True)   # 複数登録可
+    store.add_device("aa:bb:cc:dd:ee:43", "家族", is_owner=False)
+    # 登録直後は状態未確認
+    assert store.owner_status() == {"owners": 2, "home": 0, "unknown": 2}
+    store.set_state(a["mac"], True, None, 1000.0)
+    store.set_state(b["mac"], False, 900.0, 800.0)
+    assert store.owner_status() == {"owners": 2, "home": 1, "unknown": 0}
+    store.set_state(a["mac"], False, 2000.0, 1900.0)
+    assert store.owner_status() == {"owners": 2, "home": 0, "unknown": 0}
+    # オーナー解除・再設定
+    store.update_device(a["id"], "オーナーA", is_owner=False)
+    assert store.owner_status() == {"owners": 1, "home": 0, "unknown": 0}
+    assert store.get_device(a["id"])["is_owner"] == 0
+    assert store.get_device(b["id"])["is_owner"] == 1
+
+def test_store_migrates_old_db_without_is_owner(tmp_path):
+    import sqlite3
+    db = tmp_path / "presence.db"
+    conn = sqlite3.connect(str(db))   # 旧バージョンのスキーマで作成
+    conn.executescript("""
+        CREATE TABLE devices (id INTEGER PRIMARY KEY AUTOINCREMENT,
+            mac TEXT NOT NULL UNIQUE, name TEXT NOT NULL, created_at REAL NOT NULL);
+        INSERT INTO devices (mac, name, created_at) VALUES ('aa:bb:cc:dd:ee:44', '旧端末', 0);
+    """)
+    conn.commit(); conn.close()
+    store = PresenceStore(db)
+    devices = store.list_devices()
+    assert devices[0]["name"] == "旧端末" and devices[0]["is_owner"] == 0   # 既存端末は非オーナー
+    store.update_device(devices[0]["id"], "旧端末", is_owner=True)
+    assert store.owner_status()["owners"] == 1
+
+
+def test_store_daily_absence_aggregates_by_jst_date(tmp_path):
+    from datetime import datetime, timedelta, timezone
+    jst = timezone(timedelta(hours=9))
+    store = PresenceStore(tmp_path / "daily.db")
+    mac = "aa:bb:cc:dd:ee:01"
+    # 2026-12-15 00:30 JST (UTCでは12-14) 帰宅・外出1時間は、日付境界で分割され
+    # 12-14に30分・12-15に30分が計上される (日本時間の日付で割る)
+    t1 = datetime(2026, 12, 15, 0, 30, tzinfo=jst).timestamp()
+    t2 = datetime(2026, 12, 15, 20, 0, tzinfo=jst).timestamp()
+    t3 = datetime(2026, 12, 16, 9, 0, tzinfo=jst).timestamp()
+    store.record_event(mac, "父", "returned", t1, 3600.0)
+    store.record_event(mac, "父", "returned", t2, 7200.0)
+    store.record_event(mac, "父", "left", t2 + 60, None)          # 退出は集計対象外
+    store.record_event(mac, "父", "returned", t3, None)           # 不明は対象外
+    store.record_event("aa:bb:cc:dd:ee:02", "母", "returned", t3, 1800.0)
+    rows = store.daily_absence()
+    assert rows == [
+        {"date": "2026-12-14", "absence_sec": 1800.0, "count": 0},
+        {"date": "2026-12-15", "absence_sec": 9000.0, "count": 2},
+        {"date": "2026-12-16", "absence_sec": 1800.0, "count": 1},
+    ]
+    assert store.daily_absence(mac=mac) == rows[:2]
+    since = datetime(2026, 12, 16, tzinfo=jst).timestamp()
+    assert store.daily_absence(since=since) == [rows[2]]
+
+
+def test_store_daily_absence_splits_across_midnight(tmp_path):
+    from datetime import datetime, timedelta, timezone
+    jst = timezone(timedelta(hours=9))
+    store = PresenceStore(tmp_path / "cross.db")
+    mac = "aa:bb:cc:dd:ee:01"
+    # 12/14 20:00 退出 -> 12/15 08:00 帰宅: 当日4時間・翌日8時間に分割される
+    left = datetime(2026, 12, 14, 20, 0, tzinfo=jst)
+    ret = datetime(2026, 12, 15, 8, 0, tzinfo=jst)
+    store.record_event(mac, "父", "returned", ret.timestamp(), (ret - left).total_seconds())
+    assert store.daily_absence() == [
+        {"date": "2026-12-14", "absence_sec": 4 * 3600.0, "count": 0},
+        {"date": "2026-12-15", "absence_sec": 8 * 3600.0, "count": 1},
+    ]
+    # 期間で切り取る場合も重なる分だけ計上される
+    since = datetime(2026, 12, 15, tzinfo=jst).timestamp()
+    assert store.daily_absence(since=since) == [
+        {"date": "2026-12-15", "absence_sec": 8 * 3600.0, "count": 1},
+    ]
+    until = datetime(2026, 12, 15, tzinfo=jst).timestamp()
+    assert store.daily_absence(until=until) == [
+        {"date": "2026-12-14", "absence_sec": 4 * 3600.0, "count": 0},
+    ]
+
+
+def test_store_daily_absence_multi_day_trip(tmp_path):
+    from datetime import datetime, timedelta, timezone
+    jst = timezone(timedelta(hours=9))
+    store = PresenceStore(tmp_path / "trip.db")
+    mac = "aa:bb:cc:dd:ee:01"
+    # 12/14 12:00 退出 -> 12/16 12:00 帰宅: 12時間 / 24時間 / 12時間
+    left = datetime(2026, 12, 14, 12, 0, tzinfo=jst)
+    ret = datetime(2026, 12, 16, 12, 0, tzinfo=jst)
+    store.record_event(mac, "父", "returned", ret.timestamp(), (ret - left).total_seconds())
+    assert store.daily_absence() == [
+        {"date": "2026-12-14", "absence_sec": 12 * 3600.0, "count": 0},
+        {"date": "2026-12-15", "absence_sec": 24 * 3600.0, "count": 0},
+        {"date": "2026-12-16", "absence_sec": 12 * 3600.0, "count": 1},
+    ]
+
+
+def test_store_daily_absence_zero_and_absurd_values(tmp_path):
+    from datetime import datetime, timedelta, timezone
+    jst = timezone(timedelta(hours=9))
+    store = PresenceStore(tmp_path / "edge.db")
+    mac = "aa:bb:cc:dd:ee:01"
+    t = datetime(2026, 12, 15, 12, 0, tzinfo=jst).timestamp()
+    store.record_event(mac, "父", "returned", t, 0.0)            # 0秒でも回数は残る
+    store.record_event(mac, "父", "returned", t, 100 * 365 * 86400.0)  # 異常値は約10年に丸める
+    rows = store.daily_absence()
+    assert rows[-1] == {"date": "2026-12-15", "absence_sec": 12 * 3600.0, "count": 2}
+    assert sum(r["absence_sec"] for r in rows) == 3660 * 86400.0

@@ -27,7 +27,7 @@ export function normalizeMac(value: string): string {
   return [0,2,4,6,8,10].map(i => d.slice(i, i+2)).join(":");
 }
 
-type Device = { id: number; mac: string; name: string; present: boolean | null; left_at: string | null; last_seen: string | null };
+type Device = { id: number; mac: string; name: string; is_owner: boolean; present: boolean | null; left_at: string | null; last_seen: string | null };
 
 const devicesMachine = createLoadMachine<Device[]>("devices");
 
@@ -38,6 +38,7 @@ export function Devices() {
   const devices = loadData(devicesState.value, devicesState.context) ?? [];
   const dispatchDevices = (event: LoadEvent<Device[]>) => sendChecked(devicesActor, event);
   const [mac, setMac] = useState(""); const [name, setName] = useState("");
+  const [isOwner, setIsOwner] = useState(false);
   const [macError, setMacError] = useState<string | null>(null);
   const [nameError, setNameError] = useState<string | null>(null);
   const [notice, setNotice] = useState<{ kind: "info" | "error"; text: string } | null>(null);
@@ -59,10 +60,10 @@ export function Devices() {
     if (me || ne) return;
     setOperating(true);
     try {
-    const { error } = await api.POST("/api/v1/devices", { body: { mac: normalizeMac(mac), name: name.trim() } });
+    const { error } = await api.POST("/api/v1/devices", { body: { mac: normalizeMac(mac), name: name.trim(), is_owner: isOwner } });
     if (error) { setNotice({ kind: "error", text: "登録できませんでした（同じMACアドレスが既に登録されている可能性があります）。" }); return; }
-    setMac(""); setName(""); setNotice({ kind: "info", text: "登録しました。ネットワーク接続の監視対象になります。" });
-    load();
+    setMac(""); setName(""); setIsOwner(false); setNotice({ kind: "info", text: "登録しました。ネットワーク接続の監視対象になります。" });
+    await load();
     } finally { setOperating(false); }
   }
   function startEdit(d: Device) {
@@ -74,10 +75,21 @@ export function Devices() {
     if (ne) { setEditing({ ...editing, error: ne }); return; }
     setOperating(true);
     try {
-      const { error } = await api.PUT("/api/v1/devices/{device_id}", { params: { path: { device_id: d.id } }, body: { name: editing.name.trim() } });
+      const { error } = await api.PUT("/api/v1/devices/{device_id}", { params: { path: { device_id: d.id } }, body: { name: editing.name.trim(), is_owner: d.is_owner } });
       if (error) { setNotice({ kind: "error", text: "氏名を変更できませんでした。APIサーバーの起動を確認してください。" }); return; }
       setEditing(null); setNotice({ kind: "info", text: "氏名を変更しました。" });
-      load();
+      await load();
+    } finally { setOperating(false); }
+  }
+  async function toggleOwner(d: Device) {
+    if (operating) return;
+    setOperating(true);
+    try {
+      const { error } = await api.PUT("/api/v1/devices/{device_id}",
+        { params: { path: { device_id: d.id } }, body: { name: d.name, is_owner: !d.is_owner } });
+      if (error) { setNotice({ kind: "error", text: "オーナー区分を変更できませんでした。APIサーバーの起動を確認してください。" }); return; }
+      setNotice({ kind: "info", text: d.is_owner ? `${d.name} のオーナー登録を外しました。` : `${d.name} をオーナー端末にしました。` });
+      await load();
     } finally { setOperating(false); }
   }
   async function remove(d: Device) {
@@ -89,14 +101,14 @@ export function Devices() {
       if (error) { setNotice({ kind: "error", text: "削除できませんでした。APIサーバーの起動を確認してください。" }); return; }
       if (editing?.id === d.id) setEditing(null);
       setNotice({ kind: "info", text: `${d.name} を削除しました。` });
-      load();
+      await load();
     } finally { setOperating(false); }
   }
   const fmt = (iso: string | null) => iso ? new Date(iso).toLocaleString("ja-JP") : "";
   return (<>
     <section className="card">
       <h2>端末登録（入退室管理）</h2>
-      <p className="lead">登録した端末が自宅ネットワークに接続しているかを監視し、入室・退出時に音声でアナウンスします（話者は毎回ランダムです）。MACアドレスは、端末が自宅Wi-Fiで使うアドレスを登録してください。</p>
+      <p className="lead">登録した端末が自宅ネットワークに接続しているかを監視し、入室・退出時に音声でアナウンスします（話者は毎回ランダムです）。MACアドレスは、端末が自宅Wi-Fiで使うアドレスを登録してください。オーナー端末として登録した端末が全て外出中の場合、朝の目覚ましは実行されません（オーナー端末は複数登録できます）。</p>
       <label className="field"><span>MACアドレス</span>
         <input className="input" value={mac} onChange={e => { setMac(e.target.value); if (macError) setMacError(validateMac(e.target.value)); }}
           placeholder="AA:BB:CC:DD:EE:FF" /></label>
@@ -105,6 +117,10 @@ export function Devices() {
         <input className="input" value={name} onChange={e => { setName(e.target.value); if (nameError) setNameError(validateName(e.target.value)); }}
           placeholder="例: Nojima" /></label>
       {nameError && <p className="field-error">{nameError}</p>}
+      <label className="check-row">
+        <input type="checkbox" checked={isOwner} onChange={e => setIsOwner(e.target.checked)} />
+        オーナー端末として登録する（全オーナー端末が外出中だと目覚ましを実行しません）
+      </label>
       <button className="btn btn-primary" onClick={register} disabled={operating}>登録する</button>
       {notice && <p className={notice.kind === "error" ? "notice error" : "notice"}>{notice.text}</p>}
     </section>
@@ -123,7 +139,9 @@ export function Devices() {
             {editing.error && <p className="field-error">{editing.error}</p>}
             <div className="row-meta">（{d.mac}）</div>
           </>) : (<>
-            <div className="row-head"><strong>{d.name}</strong><span className="mac">（{d.mac}）</span></div>
+            <div className="row-head"><strong>{d.name}</strong>
+              {d.is_owner && <span className="badge badge-owner">オーナー</span>}
+              <span className="mac">（{d.mac}）</span></div>
           </>)}
           <div className="row-meta">
             {d.present === null
@@ -137,6 +155,8 @@ export function Devices() {
             <button className="btn btn-sm" onClick={() => setEditing(null)}>キャンセル</button>
           </div>) : (<div className="row-actions">
             <button className="btn btn-sm" onClick={() => startEdit(d)}>氏名を変更</button>
+            <button className="btn btn-sm" onClick={() => toggleOwner(d)} disabled={operating}>
+              {d.is_owner ? "オーナーを外す" : "オーナーにする"}</button>
             <button className="btn btn-sm btn-danger" onClick={() => remove(d)} disabled={operating}>削除</button>
           </div>)}
         </li>))}

@@ -196,6 +196,7 @@ h3 { margin: 0 0 0.6rem; font-size: 1.05rem; }
 }
 .badge-in { background: var(--accent); }
 .badge-out { background: var(--warn); }
+.badge-owner { background: var(--accent-strong, var(--accent)); }
 .presence { display: inline-flex; align-items: center; gap: 0.4rem; font-size: 0.92rem; }
 .presence .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
 .presence.in .dot { background: var(--accent); }
@@ -203,5 +204,20 @@ h3 { margin: 0 0 0.6rem; font-size: 1.05rem; }
 
 /* ---- ツールバー ---- */
 .toolbar { display: flex; gap: 0.6rem; align-items: center; flex-wrap: wrap; margin-bottom: 1rem; }
-.toolbar .select { width: auto; display: inline-block; }
+.toolbar .select, .toolbar .input { width: auto; display: inline-block; }
+.pager { display: flex; gap: 0.6rem; align-items: center; justify-content: center; margin: 0.8rem 0; }
+.pager-info { color: var(--muted); font-size: 0.9rem; }
 .section-head { display: flex; align-items: center; justify-content: space-between; margin-top: 1.4rem; }
+
+.chart-box { border: 1px solid var(--border); border-radius: 12px; padding: 0.8rem 1rem; margin-bottom: 1rem; }
+.chart-head { display: flex; gap: 0.6rem; align-items: baseline; flex-wrap: wrap; }
+.chart-caption { color: var(--muted); font-size: 0.85rem; }
+.chart { width: 100%; height: auto; display: block; }
+.chart-bar { fill: var(--accent); }
+.chart-grid { stroke: var(--border); stroke-width: 1; }
+.chart-axis { fill: var(--muted); font-size: 12px; }
+.chart-bar-hover { opacity: 0.65; }
+.chart-tooltip { fill: var(--text); }
+.chart-tooltip-text { fill: var(--bg, #fff); font-size: 13px; font-weight: 600; }
+.chart-hit { cursor: pointer; }
+.chart-hit:focus { outline: none; }

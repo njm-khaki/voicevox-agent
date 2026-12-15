@@ -4,25 +4,29 @@ Webアプリで指定したプロンプトの文章を Gemini API で生成し�
 
 できることは3つあります。
 
-- **読み上げ**: プロンプトとキャラクターを指定すると、そのキャラクターの話し方で原稿を生成して読み上げます
-- **毎朝の目覚まし**: 毎日7:00に、挨拶と今日の主要ニュースを自動で読み上げます（話者は毎回ランダムなキャラクター）
+- **読み上げ**: プロンプトとキャラクターを指定すると、そのキャラクターの話し方で原稿を生成して読み上げます。文章をそのまま読み上げる「直接読み上げモード」もあります（Gemini生成を介さないため、待ち時間・APIコスト・言い回しのブレがありません）
+- **毎朝の目覚まし**: 毎日7:00に、挨拶と今日の主要ニュースを自動で読み上げます（話者は毎回ランダムなキャラクター）。オーナー端末を登録すると、全オーナー端末が外出中の日は目覚ましを実行しません
 - **入退室アナウンス**: 登録した端末（スマホ等）の在席を監視し、「いってらっしゃい」「おかえり（外出時間つき）」を自動で読み上げます（話者は毎回ランダムなキャラクター）
 
-現在のバージョン: API **v2.10.2**
+現在のバージョン: API **v2.15.6**
+
+![VOICEVOX Agent の機能説明](voicevox-agent/docs/features.png)
 
 ## デモ
 
-![Web画面のデモ](./voicevox-agent/docs/demo.gif)
+![Web画面のデモ](voicevox-agent/docs/demo.gif)
 
 （実際のWeb画面を操作した録画です。撮影時はモックのVOICEVOX／Geminiに接続しているため、音声と生成文はダミーのものです）
 
 ## 設計資料
 
-- [基本設計書](./voicevox-agent/docs/design.md) — 目的・要件・構成・画面・設定項目
-- [詳細設計書](./voicevox-agent/docs/detailed-design.md) — 状態マシン、実行キュー、プロンプト設計、スケジューラ、入退室管理
-- [API設計書](./voicevox-agent/docs/api-design.md) — リソース設計とエンドポイント仕様（正本は OpenAPI）
-- [DB設計書](./voicevox-agent/docs/database-design.md) — SQLite テーブル定義とライフサイクル
-- [設計判断記録（ADR）](./voicevox-agent/docs/adr.md) — 主要な設計判断の根拠と代替案
+- [オンボーディング資料](voicevox-agent/docs/onboarding.md) — 新規参加者向けの全体像・開発手順・設計原則・ハマりどころ
+- [利用者向け使い方ガイド](voicevox-agent/docs/user-guide.png) — 家族向けの説明書画像（編集用SVG: `voicevox-agent/docs/user-guide.svg`）
+- [基本設計書](voicevox-agent/docs/design.md) — 目的・要件・構成・画面・設定項目
+- [詳細設計書](voicevox-agent/docs/detailed-design.md) — 状態マシン、実行キュー、プロンプト設計、スケジューラ、入退室管理
+- [API設計書](voicevox-agent/docs/api-design.md) — リソース設計とエンドポイント仕様（正本は OpenAPI）
+- [DB設計書](voicevox-agent/docs/database-design.md) — SQLite テーブル定義とライフサイクル
+- [設計判断記録（ADR）](voicevox-agent/docs/adr.md) — 主要な設計判断の根拠と代替案
 
 ## クイックスタート
 
@@ -40,14 +44,14 @@ bash scripts/smoke-test.sh # /health と話者一覧を確認
 
 ## 構成
 
-![構成図](./voicevox-agent/docs/architecture.png)
-（編集用SVG: `./voicevox-agent/docs/architecture.svg`）
+![構成図](voicevox-agent/docs/architecture.png)
+（編集用SVG: `voicevox-agent/docs/architecture.svg`）
 
 ```mermaid
 flowchart LR
 U[利用者<br/>スマホ / PCブラウザ] -->|① HTTP:8080| W
 subgraph S["サーバーPC: Ubuntu 26.04 LTS GUI / 固定IP 192.168.1.50 / Docker Compose"]
-W[Web: nginx + React SPA（3タブ画面）<br/>:8080 配信・プロキシ] -->|② POST /announcements（202）→状態ポーリング| A[API: FastAPI:8000<br/>3層プロンプト / 状態マシン / 実行キュー / 毎朝7:00目覚まし（話者ランダム） / 入退室監視（arp-scan）]
+W[Web: nginx + React SPA（3タブ画面）<br/>:8080 配信・プロキシ] -->|② POST /announcements（202）→状態ポーリング| A[API: FastAPI:8000<br/>3層プロンプト / 状態マシン / 実行キュー / 毎朝7:00目覚まし（話者ランダム／全オーナー外出時はOFF） / 入退室監視（arp-scan）]
 A -->|④ /audio_query → /synthesis（文単位で分割）| V[VOICEVOX Engine<br/>:50021 ホスト内のみ]
 A -->|⑤ paplay 再生| P[ホスト PulseAudio / PipeWire] -->|⑥ 音声出力| SP[スピーカー]
 A -->|状態保存| D[(永続データ: voicevox-agent-data<br/>デバイス / 退出時刻 / 履歴)]
@@ -56,14 +60,14 @@ end
 A -->|③ generateContent<br/>Google検索グラウンディング 既定ON| G[Gemini API<br/>外部（思考系モデル対応）]
 ```
 
-主要な決定事項（根拠の詳細は [設計判断記録](./voicevox-agent/docs/adr.md)）:
+主要な決定事項（根拠の詳細は [設計判断記録](voicevox-agent/docs/adr.md)）:
 
 | 項目 | 決定 |
 |---|---|
 | 音声の再生場所 | サーバー側（APIコンテナ → ホストの PulseAudio/PipeWire → スピーカー）。ブラウザ再生ではタブを閉じた時点で「再生完了後に削除」を保証できないため |
 | 音声ファイルの削除 | 状態マシンの `CLEANING` 状態で必ず実行。再生失敗・タイムアウト時も同じ経路を通る |
 | 同時リクエスト | 無制限の実行キュー（FIFO）に積み、ワーカーが1件ずつ処理する。音声ファイルは処理時に初めて作るため、キューに溜まるのは小さなジョブ情報のみ |
-| APIサーバー | Python + FastAPI。Swagger UI（`/./voicevox-agent/docs`）と OpenAPI JSON（`/openapi.json`）を自動公開 |
+| APIサーバー | Python + FastAPI。Swagger UI（`/docs`）と OpenAPI JSON（`/openapi.json`）を自動公開 |
 | Webクライアント | React + TypeScript。API呼び出しは OpenAPI から生成した型（`openapi-typescript` + `openapi-fetch`）を使用。画面スタイルは `web/src/styles.css` で一元管理し、OSのダークモード設定に追従する |
 | VOICEVOX Engine | 公式イメージ `voicevox/voicevox_engine:cpu-latest`、常駐（`restart: unless-stopped`）。ポートは `127.0.0.1:50021` のみ公開し LAN へ晒さない |
 | APIのネットワーク | `network_mode: host`（LAN監視のため）。Webからは `host.docker.internal` 経由で接続 |
@@ -74,45 +78,48 @@ A -->|③ generateContent<br/>Google検索グラウンディング 既定ON| G[G
 主要URL（固定IPを `192.168.1.50` とした場合）:
 
 - Webアプリ: `http://192.168.1.50:8080/`
-- Swagger UI: `http://192.168.1.50:8000/./voicevox-agent/docs`
-- OpenAPI JSON: `http://192.168.1.50:8000/openapi.json`
+- Swagger UI: `http://192.168.1.50:8080/docs`
+- OpenAPI JSON: `http://192.168.1.50:8080/openapi.json`
 - ヘルスチェック: `http://192.168.1.50:8000/health`
 
 ### 読み上げ
 
 1. Webアプリの「読み上げ」タブを開く
-2. 話題チップ（ニュース・天気・スポーツ・市況・今日は何の日・健康・雑学・励まし）を選ぶとプロンプト欄にテンプレートが入るので、必要なら編集する（天気は地域名を自分の地域に書き換える）。もちろん自由にプロンプトを書いてもよい
-3. キャラクターを選ぶ（既定は「ランダム」で、毎回キャラクターが変わります。固定したい場合だけ一覧から選ぶ）
-4. 「生成して読み上げる」を押す。進捗（キュー待ち／文章生成中／音声合成中／再生中）が表示され、完了すると生成された文章が表示される
-5. Web検索（グラウンディング）は既定でON。モデルの知識だけで答えさせたい場合のみチェックを外す
+2. モードを選ぶ。「AI生成」はプロンプトから原稿を作って読み上げ、「直接読み上げ」は入力した文章をそのまま読み上げます（定型の連絡などに。Gemini生成を介さないため速く、言い回しもぶれません）
+3. AI生成では、話題チップ（ニュース・天気・スポーツ・市況・今日は何の日・健康・雑学・励まし）を選ぶとプロンプト欄にテンプレートが入るので、必要なら編集する（天気は地域名を自分の地域に書き換える）。もちろん自由にプロンプトを書いてもよい
+4. キャラクターを選ぶ（既定は「ランダム」で、毎回キャラクターが変わります。固定したい場合だけ一覧から選ぶ）
+5. 「生成して読み上げる」（直接読み上げでは「読み上げる」）を押す。進捗（キュー待ち／文章生成中／音声合成中／再生中）が表示され、完了すると読み上げた文章が表示される
+6. Web検索（グラウンディング）は既定でON。モデルの知識だけで答えさせたい場合のみチェックを外す
 
-URLクエリで初期値を指定することもできます: `http://<固定IP>:8080/?prompt=<指示>&speaker_id=<style id>&topic=<話題id>`
+直接読み上げの文章は最大2000文字です。長文を低速（speed_scale を下げる等）で読むと処理タイムアウト（既定600秒）に達して途中で失敗することがあります。
+
+URLクエリで初期値を指定することもできます: `http://<固定IP>:8080/?prompt=<指示>&speaker_id=<style id>&topic=<話題id>`（直接読み上げは `?text=<文章>` で、そのモードで開きます）
 
 ### 端末登録（入退室管理）
 
 1. 「端末登録」タブで、スマホ等の MACアドレスと氏名を登録する
 2. 登録済み端末は一覧で在席状態（在室中／外出中／未確認）と退出時刻を確認できる。氏名の変更（インライン編集）と削除（確認ダイアログ付き）もここから行う
-3. 「入退室履歴」タブでは、入室・退室の履歴を新しい順に確認できます（端末ごとの絞り込み対応。入室時は外出時間も表示。削除した端末の履歴も残ります）
+3. 「入退室履歴」タブでは、入室・退室の履歴を新しい順に50件ごとのページングで確認できます（端末・期間（開始日・終了日）での絞り込み対応。入室時は外出時間も表示。削除した端末の履歴も残ります）。上部には日別外出時間の棒グラフが表示され、期間未指定時は直近30日分、フィルタに連動して切り替わります。日付を跨ぐ外出は日ごとに分割して計上され、各日の数値は棒にマウスを重ねる（スマホはタップ）とツールチップで確認できます
 4. **MACアドレスの注意**: スマホは Wi-Fi ごとにランダムMACを使う設定が既定の場合があります。自宅Wi-Fiに接続した状態で端末に表示される「このネットワーク用のMACアドレス」を登録してください。接続ごとにMACが変わる設定だと検出できません
 
 ## 仕組みの要点
 
-詳細は [詳細設計書](./voicevox-agent/docs/detailed-design.md) を参照してください。
+詳細は [詳細設計書](voicevox-agent/docs/detailed-design.md) を参照してください。
 
 ### 状態管理と実行キュー
 
 ジョブのライフサイクルは `api/app/state_machine.py` のステートマシンで管理します。
 
-![読み上げジョブ状態遷移図](./voicevox-agent/docs/state-machine.png)
+![読み上げジョブ状態遷移図](voicevox-agent/docs/state-machine.png)
 
 Webクライアント側は XState v5 で状態を管理します。読み上げ画面のジョブ進捗は `web/src/announceMachine.ts`（idle → submitting → polling → completed / failed）、一覧取得は `web/src/loadMachine.ts` の取得状態マシン（loading / ready / error）で表します。XState が既定で黙って無視する不正な遷移は、`web/src/stateMachine.ts` の `sendChecked` が `InvalidTransitionError` で即座に検出します。エラー表示の判定はメッセージ文字列ではなく状態そのもので行います。マシン定義は Stately の VS Code 拡張で可視化・シミュレーションできます（公式ドキュメント上、拡張は XState v5 を完全にはサポートしていない点に注意）。
 
-![Webクライアント状態遷移図](./voicevox-agent/docs/web-state-machine.png)
+![Webクライアント状態遷移図](voicevox-agent/docs/web-state-machine.png)
 
 - 許可されていない遷移は `InvalidTransitionError` として即座に検出します（処理順序の組み立てミスを隠さない）
 - 受け付けたジョブは実行キューにすべて積まれ（上限なし）、ワーカーが FIFO で1件ずつ処理します。管理の唯一の情報源はカウンタではなくジョブ登録簿です
 - アナウンスはリソースとして扱います: `POST /api/v1/announcements` は **202** で即座に受理を返し、状態は `GET /api/v1/announcements/{id}` で取得します。完了済みジョブは直近100件まで履歴に保持され、一覧 `GET /api/v1/announcements` でも確認できます。定期タスクと入退室のアナウンスも同じリソースとして記録されます（`source` で投入元を区別）
-- ジョブの**処理時間**にタイムアウト（`JOB_TIMEOUT_SEC`、既定300秒）があり、固まった処理がキューを止め続けません（キュー待ち時間は含めません）。タイムアウト時は再生プロセスも終了させます
+- ジョブの**処理時間**にタイムアウト（`JOB_TIMEOUT_SEC`、既定600秒）があり、固まった処理がキューを止め続けません（キュー待ち時間は含めません）。タイムアウト時は再生プロセスも終了させます
 - 起動時に前回異常終了時の残留WAVも掃除します
 
 ### プロンプト設計
@@ -136,7 +143,8 @@ API内蔵のスケジューラが、毎日 **7:00（日本時間）** にジョ�
 - 前提: その時刻にサーバーPCが起動し、コンテナが動いていること（自動ログイン有効・スリープ無効は環境構築手順のとおり）
 - コンテナ再起動が7:00から10分以内なら、その日分を遅れて実行します（グレース）。それ以上過ぎていたら翌日から
 - VOICEVOXが一時的に応答しない場合は5分間隔で最大3回再試行し、それでも無理ならその日はスキップしてログに残します
-- 状態は `GET /health` の `schedule` で確認できます
+- **不在時OFF**: 端末登録で「オーナー端末」にした端末（複数可）が全て外出中の場合、その日の目覚ましは実行されません。オーナー端末が未登録なら従来どおり毎日実行します。状態未確認のオーナー端末がある場合も、鳴らなさすぎを避けるため実行します。帰宅後に遅れて鳴ることはありません
+- 状態は `GET /health` の `schedule`（オーナーゲート状態 `owner_gate` を含む）で確認できます
 - 移行注意: 旧バージョンの `.env` で `SCHEDULE_SPEAKER_NAME=ずんだもん` を設定済みの場合は、話者は固定のままになります。ランダムにしたい場合はその行を削除するかコメントアウトしてください
 
 設定は `.env` で変更できます: `SCHEDULE_TIME`（時刻）、`SCHEDULE_PROMPT`（文面の指示）、`SCHEDULE_ENABLED=false`（無効化）。
@@ -153,6 +161,7 @@ API内蔵のスケジューラが、毎日 **7:00（日本時間）** にジョ�
 - 起動直後の最初の観測はベースラインとして扱い、アナウンスしません（再起動のたびに「おかえり」になるのを防ぐ）。再起動前に退出していた場合は、退出時刻を引き継いで外出時間を計算します
 - アナウンス時に VOICEVOX が応答しない場合は、監視を止めずにバックグラウンドで60秒間隔・最大3回再試行します
 - 端末API: `GET /api/v1/devices`（一覧）、`GET /api/v1/devices/{id}`（単体）、`POST /api/v1/devices`（追加）、`PUT /api/v1/devices/{id}`（変更。MACアドレスは端末の同一性のため変更不可）、`DELETE /api/v1/devices/{id}`（削除。入退室履歴は残る）
+- 履歴API: `GET /api/v1/presence/events`（一覧。`device_id`・`since`/`until`・`limit`/`offset` で絞り込み・ページングし、総件数を `X-Total-Count` で返す）、`GET /api/v1/presence/absence/daily`（日別外出時間の集計。グラフ表示用）
 
 ---
 
@@ -238,7 +247,7 @@ VOICEVOX Engine の 50021 は compose 側で `127.0.0.1` バインドのみの�
 # この一式をサーバーへ配置 (例: git clone / scp / USB)
 cd ~/voicevox-agent
 cp .env.example .env
-nano.env # GEMINI_API_KEY を必ず設定する (発行手順は次項)
+nano .env # GEMINI_API_KEY を必ず設定する (発行手順は次項)
 chmod 600 .env # APIキーを含むため権限を絞る
 ```
 
@@ -317,7 +326,7 @@ curl http://localhost:8000/api/v1/speakers # キャラクター・style id 一�
 
 1. `http://192.168.1.50:8080/` を開く → キャラクターが一覧表示される
 2. 話題チップを選ぶ（またはプロンプトを入力する）→「生成して読み上げる」→ 進捗が表示され、スピーカーから読み上げられ、画面に生成文が出る
-3. `http://192.168.1.50:8000/./voicevox-agent/docs` → Swagger UI からも `POST /api/v1/announcements` を試せる（202が返り、`Location` のURLを GET すると状態が追える）
+3. `http://192.168.1.50:8080/docs` → Swagger UI からも `POST /api/v1/announcements` を試せる（202が返り、`Location` のURLを GET すると状態が追える）
 4. 削除の確認: 再生後に `docker compose exec api ls /tmp/audio` が空であること
 5. 入退室の確認: 「端末登録」タブでスマホを登録し、一覧が「在室中」になること。Wi-Fiを切って約90秒後に「いってらっしゃい」が流れ「外出中」になること。再接続で「おかえり（外出時間つき）」が流れること（話者は毎回ランダム。ずんだもんのときだけ語尾が「なのだ」になる）
 
@@ -350,8 +359,8 @@ curl http://localhost:8000/api/v1/speakers # キャラクター・style id 一�
 ## 4. テスト
 
 ```bash
-./scripts/run-tests.sh # バックエンド: 専用 venv (.venv-test) を作って pytest (101件) と mypy 型チェックを実行
-./scripts/run-web-tests.sh # Web: vitest (29件)
+./scripts/run-tests.sh # バックエンド: 専用 venv (.venv-test) を作って pytest (116件) と mypy 型チェックを実行
+./scripts/run-web-tests.sh # Web: vitest (47件)
 ```
 
 実サービス・実スピーカーには接続しません。モックサーバー（`api/tests/mock_servers.py`、VOICEVOX と Gemini の両方）と再生ダミーで検証します。
@@ -360,10 +369,10 @@ curl http://localhost:8000/api/v1/speakers # キャラクター・style id 一�
 |---|---|
 | `api/tests/test_state_machine.py` | ステートマシンの単体テスト（遷移・不正遷移の検出・所要時間の固定・キューの無制限/FIFO/登録簿・履歴の保持上限） |
 | `api/tests/test_text_rules.py` | 文末トリム、キャラクタープロファイル、長文の分割（文境界・読点・強制分割）と WAV 連結の純粋関数テスト |
-| `api/tests/test_presence.py` | 入退室管理の単体テスト（MAC正規化、外出時間表記（年表記含む）、トラッカーのデバウンス/復帰/状態復元、SQLite永続化、ARPフレームと送信方式） |
-| `api/tests/test_scheduler.py` | 定期タスクの時刻計算と発火ループ（予定前/グレース内/超過/実行済み、HH:MMパース、話者解決のリトライ） |
-| `api/tests/test_api.py` | API統合テスト（202受理と状態ポーリングでの完了確認、Gemini リクエスト形式＝3層プロンプトと認証ヘッダー、検索グラウンディングのON/OFF、再生失敗時の後始末、不正話者400、タイムアウトでジョブが failed＋504、同時3件はキューで直列処理、旧 `POST /announce` の廃止確認、端末CRUDとPUTのMAC不変ルール、話者のランダム既定、長文の分割合成、入退室履歴の取得） |
-| `web/tests/` | MAC・氏名バリデーション、話題プリセットの整合性、履歴表示の整形ヘルパー、話者選択の変換、読み上げジョブ／データ取得ステートマシンの遷移と不正遷移の検出 |
+| `api/tests/test_presence.py` | 入退室管理の単体テスト（MAC正規化、外出時間表記（年表記含む）、トラッカーのデバウンス/復帰/状態復元、SQLite永続化、ARPフレームと送信方式、arp-scan方式とフォールバック、オーナー在席集計と旧DBマイグレーション） |
+| `api/tests/test_scheduler.py` | 定期タスクの時刻計算と発火ループ（予定前/グレース内/超過/実行済み、HH:MMパース、話者解決のリトライ、オーナーゲートの判定と発火スキップ） |
+| `api/tests/test_api.py` | API統合テスト（202受理と状態ポーリングでの完了確認、Gemini リクエスト形式＝3層プロンプトと認証ヘッダー、検索グラウンディングのON/OFF、再生失敗時の後始末、不正話者400、タイムアウトでジョブが failed＋504、同時3件はキューで直列処理、旧 `POST /announce` の廃止確認、端末CRUDとPUTのMAC不変ルール、話者のランダム既定、長文の分割合成、入退室履歴の取得・期間絞り込み・ページング・日別外出時間集計、直接読み上げモードと排他検証、オーナー区分） |
+| `web/tests/` | MAC・氏名バリデーション、話題プリセットの整合性、履歴表示の整形・期間変換・ページ数計算・グラフ表示期間と日別系列の補完、話者選択の変換、読み上げリクエストの組み立て、読み上げジョブ／データ取得ステートマシンの遷移と不正遷移の検出 |
 
 ## 5. セキュリティ上の注意
 

@@ -65,9 +65,35 @@ export interface paths {
         };
         /**
          * List Presence Events
-         * @description 入退室履歴を新しい順に返す。device_id を指定するとその端末だけに絞る。
+         * @description 入退室履歴を新しい順に返す。device_id で端末、since/until (ISO 8601) で期間を絞り込める。
+         *
+         *     期間は since 以上・until 未満の半開区間。タイムゾーン未指定の場合は日本時間として扱う。
+         *     limit/offset でページングでき、絞り込み後の総件数を X-Total-Count ヘッダーで返す。
          */
         get: operations["list_presence_events_api_v1_presence_events_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/presence/absence/daily": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Daily Absence
+         * @description 日別 (日本時間) の外出時間合計を古い順に返す。グラフ表示用。
+         *
+         *     外出時間は帰宅した日に計上する。絞り込みは履歴APIと同じ
+         *     (device_id / since / until、期間は半開区間、TZ未指定は日本時間)。
+         */
+        get: operations["daily_absence_api_v1_presence_absence_daily_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -147,9 +173,14 @@ export interface components {
         AnnounceRequest: {
             /**
              * Prompt
-             * @description AIに文章を作らせる指示
+             * @description AIに文章を作らせる指示 (生成モード)。text とは排他で、どちらか一方を必ず指定する
              */
-            prompt: string;
+            prompt?: string | null;
+            /**
+             * Text
+             * @description 直接読み上げる文章 (直接読み上げモード)。Gemini生成を介さずそのまま読み上げる。prompt とは排他
+             */
+            text?: string | null;
             /**
              * Speaker Id
              * @description VOICEVOX style id。未指定の場合は DEFAULT_SPEAKER_ID、それも無ければランダムに選ぶ
@@ -162,15 +193,14 @@ export interface components {
             speed_scale: number;
             /**
              * Extra Instruction
-             * @description 口調などの追加指示
+             * @description 口調などの追加指示 (生成モードのみ)
              */
             extra_instruction?: string | null;
             /**
              * Use Search
-             * @description Gemini の Google 検索グラウンディングを使うか (既定: 使う)。false にするとモデルの知識のみで生成する
-             * @default true
+             * @description Gemini の Google 検索グラウンディングを使うか (生成モードのみ。未指定は使う)。false にするとモデルの知識のみで生成する
              */
-            use_search: boolean;
+            use_search?: boolean | null;
         };
         /** AnnouncementError */
         AnnouncementError: {
@@ -190,6 +220,8 @@ export interface components {
             state: string;
             /** Source */
             source: string;
+            /** Mode */
+            mode: string;
             /** Prompt */
             prompt: string;
             /** Speaker Id */
@@ -204,6 +236,15 @@ export interface components {
             /** Elapsed Sec */
             elapsed_sec: number;
         };
+        /** DailyAbsenceOut */
+        DailyAbsenceOut: {
+            /** Date */
+            date: string;
+            /** Absence Sec */
+            absence_sec: number;
+            /** Count */
+            count: number;
+        };
         /** DeviceCreate */
         DeviceCreate: {
             /**
@@ -216,6 +257,12 @@ export interface components {
              * @description 氏名
              */
             name: string;
+            /**
+             * Is Owner
+             * @description オーナー端末かどうか。全オーナー端末が外出中だと目覚ましを実行しない (複数登録可)
+             * @default false
+             */
+            is_owner: boolean;
         };
         /** DeviceOut */
         DeviceOut: {
@@ -225,6 +272,8 @@ export interface components {
             mac: string;
             /** Name */
             name: string;
+            /** Is Owner */
+            is_owner: boolean;
             /** Present */
             present?: boolean | null;
             /** Left At */
@@ -247,6 +296,12 @@ export interface components {
              * @description MACアドレス (省略時は変更なし扱い)
              */
             mac?: string | null;
+            /**
+             * Is Owner
+             * @description オーナー端末かどうか (PUT は表現全体の置き換えのため、省略すると false になる)
+             * @default false
+             */
+            is_owner: boolean;
         };
         /** HTTPValidationError */
         HTTPValidationError: {
@@ -291,10 +346,6 @@ export interface components {
             msg: string;
             /** Error Type */
             type: string;
-            /** Input */
-            input?: unknown;
-            /** Context */
-            ctx?: Record<string, never>;
         };
     };
     responses: never;
@@ -402,7 +453,10 @@ export interface operations {
         parameters: {
             query?: {
                 limit?: number;
+                offset?: number;
                 device_id?: number | null;
+                since?: string | null;
+                until?: string | null;
             };
             header?: never;
             path?: never;
@@ -417,6 +471,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PresenceEventOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    daily_absence_api_v1_presence_absence_daily_get: {
+        parameters: {
+            query?: {
+                device_id?: number | null;
+                since?: string | null;
+                until?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DailyAbsenceOut"][];
                 };
             };
             /** @description Validation Error */

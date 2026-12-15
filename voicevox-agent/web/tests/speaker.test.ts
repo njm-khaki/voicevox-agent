@@ -9,4 +9,10 @@ describe("speakerIdFromSelection", () => {
     expect(speakerIdFromSelection("3")).toBe(3);
     expect(speakerIdFromSelection("2")).toBe(2);
   });
+  it("非数値・小数・負数はランダム扱い (NaNを送らない)", () => {
+    expect(speakerIdFromSelection("abc")).toBeNull();
+    expect(speakerIdFromSelection("1.5")).toBeNull();
+    expect(speakerIdFromSelection("-1")).toBeNull();
+    expect(speakerIdFromSelection(" 3")).toBeNull();
+  });
 });

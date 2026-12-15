@@ -1,0 +1,67 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1240 1930" font-family="M PLUS 1p, sans-serif">
+<defs><linearGradient id="hdr" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#227a54"/><stop offset="1" stop-color="#2f9e6e"/></linearGradient></defs>
+<rect width="1240" height="1930" fill="#f4f7f5"/>
+<rect width="1240" height="150" fill="url(#hdr)"/>
+<rect x="56" y="60" width="14" height="30" rx="7" fill="#ffffff" opacity="0.92"/>
+<rect x="80" y="49" width="14" height="52" rx="7" fill="#ffffff" opacity="0.92"/>
+<rect x="104" y="38" width="14" height="74" rx="7" fill="#ffffff" opacity="0.92"/>
+<rect x="128" y="54" width="14" height="42" rx="7" fill="#ffffff" opacity="0.92"/>
+<text x="174" y="72" font-size="46" font-weight="bold" fill="#ffffff">VOICEVOX Agent 使い方ガイド</text>
+<text x="176" y="116" font-size="23" fill="#dff3e8">おうちのスピーカーが、声でお知らせしてくれるシステムです</text>
+<rect x="56" y="182" width="1128" height="196" rx="16" fill="#ffffff" stroke="#dde5df" stroke-width="1.5"/>
+<rect x="56" y="182" width="10" height="196" rx="5" fill="#2f9e6e"/>
+<text x="90" y="234" font-size="30" font-weight="bold" fill="#1a202c">はじめに — アクセス方法</text>
+<text x="90" y="284" font-size="23" fill="#3d4a42">おうちのWi-Fiにつないだスマホ・パソコンのブラウザで、</text>
+<text x="90" y="320" font-size="23" fill="#3d4a42">サーバーのアドレス（例: http://192.168.1.50:8080）を開いてください。</text>
+<text x="90" y="356" font-size="23" fill="#3d4a42">画面上部の3つのタブ「読み上げ／端末登録／入退室履歴」で切り替えます。</text>
+<rect x="56" y="402" width="1128" height="452" rx="16" fill="#ffffff" stroke="#dde5df" stroke-width="1.5"/>
+<rect x="56" y="402" width="10" height="452" rx="5" fill="#2b6cb0"/>
+<text x="90" y="454" font-size="30" font-weight="bold" fill="#1a202c">読み上げ — 声を出してもらう</text>
+<circle cx="109" cy="498" r="19" fill="#2b6cb0"/>
+<text x="109" y="506" font-size="21" font-weight="bold" text-anchor="middle" fill="#ffffff">1</text>
+<text x="144" y="506" font-size="24" font-weight="bold" fill="#1a202c">モードを選ぶ</text>
+<text x="144" y="540" font-size="22" fill="#3d4a42">「AI生成」は話題を指示すると文章を作って読み上げ。「直接読み上げ」は入力文をそのまま読み上げます。</text>
+<circle cx="109" cy="572" r="19" fill="#2b6cb0"/>
+<text x="109" y="580" font-size="21" font-weight="bold" text-anchor="middle" fill="#ffffff">2</text>
+<text x="144" y="580" font-size="24" font-weight="bold" fill="#1a202c">文章を入力する</text>
+<text x="144" y="614" font-size="22" fill="#3d4a42">AI生成は話題チップ（ニュース・天気など）を押すだけでもOK。直接読み上げは文を入力。</text>
+<circle cx="109" cy="646" r="19" fill="#2b6cb0"/>
+<text x="109" y="654" font-size="21" font-weight="bold" text-anchor="middle" fill="#ffffff">3</text>
+<text x="144" y="654" font-size="24" font-weight="bold" fill="#1a202c">キャラクターを選ぶ</text>
+<text x="144" y="688" font-size="22" fill="#3d4a42">「おまかせ（ランダム）」のままでもOK。好きな声を選ぶこともできます。速さも調整できます。</text>
+<circle cx="109" cy="720" r="19" fill="#2b6cb0"/>
+<text x="109" y="728" font-size="21" font-weight="bold" text-anchor="middle" fill="#ffffff">4</text>
+<text x="144" y="728" font-size="24" font-weight="bold" fill="#1a202c">ボタンを押す</text>
+<text x="144" y="762" font-size="22" fill="#3d4a42">「生成して読み上げる」（直接モードは「読み上げる」）を押すと、サーバーのスピーカーから流れます。</text>
+<circle cx="109" cy="794" r="19" fill="#2b6cb0"/>
+<text x="109" y="802" font-size="21" font-weight="bold" text-anchor="middle" fill="#ffffff">5</text>
+<text x="144" y="802" font-size="24" font-weight="bold" fill="#1a202c">進捗を確認する</text>
+<text x="144" y="836" font-size="22" fill="#3d4a42">生成中・再生中の状態と、読み上げた文章が画面に表示されます。タブを閉じても再生は続きます。</text>
+<rect x="56" y="878" width="1128" height="330" rx="16" fill="#ffffff" stroke="#dde5df" stroke-width="1.5"/>
+<rect x="56" y="878" width="10" height="330" rx="5" fill="#805ad5"/>
+<text x="90" y="930" font-size="30" font-weight="bold" fill="#1a202c">端末登録 — 入退室のお知らせを受け取る</text>
+<text x="90" y="980" font-size="23" fill="#3d4a42">スマホなどのMACアドレスと氏名を登録すると、おうちへの出入りを声で知らせます。</text>
+<text x="90" y="1030" font-size="24" font-weight="bold" fill="#805ad5">登録する</text>
+<text x="90" y="1066" font-size="22" fill="#3d4a42">MACアドレス（スマホのWi-Fi設定で確認）と氏名を入力して「登録」。</text>
+<text x="90" y="1106" font-size="24" font-weight="bold" fill="#805ad5">オーナー登録</text>
+<text x="90" y="1142" font-size="22" fill="#3d4a42">チェックを付けると、その端末の持ち主が全員外出中の日は目覚ましが鳴りません。</text>
+<text x="90" y="1182" font-size="24" font-weight="bold" fill="#805ad5">氏名変更・削除</text>
+<text x="90" y="1218" font-size="22" fill="#3d4a42">一覧のボタンからいつでも変更・削除できます。在室中／外出中も一覧で確認できます。</text>
+<rect x="56" y="1232" width="1128" height="250" rx="16" fill="#ffffff" stroke="#dde5df" stroke-width="1.5"/>
+<rect x="56" y="1232" width="10" height="250" rx="5" fill="#2c7a7b"/>
+<text x="90" y="1284" font-size="30" font-weight="bold" fill="#1a202c">入退室履歴 — 出入りの記録を見る</text>
+<text x="90" y="1334" font-size="23" fill="#3d4a42">入室・退出の記録を新しい順に表示します。入室時は外出時間も分かります。</text>
+<text x="90" y="1378" font-size="23" fill="#3d4a42">端末や期間（開始日・終了日）で絞り込めます。</text>
+<text x="90" y="1422" font-size="23" fill="#3d4a42">記録が多いときは「前へ／次へ」で50件ごとにページをめくれます。</text>
+<text x="90" y="1460" font-size="22" fill="#718078">日別外出時間の棒グラフも表示されます（帰宅した日に計上）。</text>
+<rect x="56" y="1506" width="1128" height="316" rx="16" fill="#ffffff" stroke="#dde5df" stroke-width="1.5"/>
+<rect x="56" y="1506" width="10" height="316" rx="5" fill="#b7791f"/>
+<text x="90" y="1558" font-size="30" font-weight="bold" fill="#1a202c">こんなときは</text>
+<text x="90" y="1610" font-size="24" font-weight="bold" fill="#b7791f">Q. 音が出ない</text>
+<text x="90" y="1646" font-size="22" fill="#3d4a42">スピーカーの電源と音量を確認。別の読み上げが再生中だと順番待ちになります。</text>
+<text x="90" y="1690" font-size="24" font-weight="bold" fill="#b7791f">Q. 目覚ましが鳴らなかった</text>
+<text x="90" y="1726" font-size="22" fill="#3d4a42">オーナー端末が全員外出中だと自動でOFFになります。端末登録タブで確認を。</text>
+<text x="90" y="1770" font-size="24" font-weight="bold" fill="#b7791f">Q. 入退室に反応しない</text>
+<text x="90" y="1806" font-size="22" fill="#3d4a42">スマホのWi-Fiがおうちのものにつながっているか確認。MACアドレスのランダム化が原因のこともあります。</text>
+<text x="620" text-anchor="middle" y="1896" font-size="20" fill="#718078">音声はサーバーPCのスピーカーから流れます ／ おうちのWi-Fiの中だけで使えます</text>
+</svg>

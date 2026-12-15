@@ -30,3 +30,14 @@ def compute_next_fire(now: datetime, hour: int, minute: int,
     if now - today_fire <= timedelta(minutes=grace_minutes):
         return today_fire  # 過ぎているがグレース内: ループ側で即時発火する
     return today_fire + timedelta(days=1)
+
+def owner_gate_allows(owners: int, home: int, unknown: int) -> bool:
+    """オーナー在席状況から目覚ましを実行してよいかを判定する。
+
+    - オーナー端末が未登録なら常時実行 (機能はオプトイン。既存利用者の目覚ましを止めない)
+    - 1台でも在室中なら実行
+    - 状態未確認のオーナー端末がある場合も実行する (不確実な情報で目覚ましを落とさない。
+      鳴りすぎより鳴らない方が実害が大きいため)
+    - 全オーナー端末が外出確定の場合のみ実行しない
+    """
+    return owners == 0 or home > 0 or unknown > 0

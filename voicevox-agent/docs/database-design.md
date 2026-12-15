@@ -2,7 +2,7 @@
 
 | 項目 | 内容 |
 |---|---|
-| 対象システム | VOICEVOX Agent v2.10.2 |
+| 対象システム | VOICEVOX Agent v2.15.6 |
 | 関連資料 | [基本設計書](design.md) / [詳細設計書](detailed-design.md) |
 
 ## 1. 概要
@@ -21,6 +21,7 @@
 | id | INTEGER | PRIMARY KEY, AUTOINCREMENT | 端末ID。APIのリソース識別子 |
 | mac | TEXT | NOT NULL, UNIQUE | MACアドレス。正規化済み（小文字・コロン区切り）で保存 |
 | name | TEXT | NOT NULL | 氏名。前後空白を除去し、1–50文字 |
+| is_owner | INTEGER | NOT NULL, DEFAULT 0 | オーナー端末かどうか。全オーナー端末が外出中だと目覚ましを実行しない。旧DBには起動時に自動で列追加（既存端末は 0） |
 | created_at | REAL | NOT NULL | 登録時刻（UNIX時刻） |
 
 ### 2.2 presence_state（在席状態）
@@ -43,12 +44,14 @@
 | at | REAL | NOT NULL | イベント時刻（UNIX時刻） |
 | absence_sec | REAL | NULL可 | 入室時の外出時間（秒）。退出イベントでは NULL |
 
+`at` にはインデックス（`idx_events_at`）を張り、履歴の期間検索と日別外出時間の集計を高速化する。日別集計は退出時刻（`at - absence_sec`）から帰宅時刻までの区間を日本時間の日ごとに分割して算出するため、集計用の追加カラムは持たない。
+
 ## 3. データのライフサイクル
 
 | 操作 | devices | presence_state | events |
 |---|---|---|---|
 | 端末登録 | 1行追加 | 初回観測時に作成 | — |
-| 氏名変更（PUT） | name を更新 | 変更なし（キーはMACのため影響しない） | 変更なし（過去の氏名は履歴に残る） |
+| 氏名・オーナー区分変更（PUT） | name / is_owner を更新 | 変更なし（キーはMACのため影響しない） | 変更なし（過去の氏名は履歴に残る） |
 | 端末削除 | 1行削除 | 対応する状態も削除し、監視トラッカーの状態も破棄する | **削除しない**（履歴として残す） |
 | 退出確定 | — | present=0、left_at=最初の未検出時刻 | `left` を記録 |
 | 入室確定 | — | present=1、left_at=NULL、last_seen 更新 | `returned` を absence_sec 付きで記録 |

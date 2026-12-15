@@ -5,7 +5,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from app.scheduler import compute_next_fire, parse_hhmm
+from app.scheduler import compute_next_fire, owner_gate_allows, parse_hhmm
 
 TZ = ZoneInfo("Asia/Tokyo")
 def at(day: int, h: int, m: int) -> datetime:
@@ -95,3 +95,45 @@ def test_fire_scheduled_announce_gives_up_after_retries(monkeypatch, main_mod):
     monkeypatch.setattr(_aio, "sleep", no_sleep)
     _aio.run(main_mod.fire_scheduled_announce())   # 例外で落ちないこと
     assert calls["n"] == 3 and submitted == []
+
+def test_owner_gate_allows():
+    assert owner_gate_allows(owners=0, home=0, unknown=0) is True    # オーナー未登録は常時実行
+    assert owner_gate_allows(owners=2, home=1, unknown=0) is True    # 1台でも在室なら実行
+    assert owner_gate_allows(owners=2, home=0, unknown=1) is True    # 未確認があれば実行 (鳴らなさすぎ防止)
+    assert owner_gate_allows(owners=1, home=0, unknown=0) is False   # 全員外出確定なら実行しない
+    assert owner_gate_allows(owners=3, home=0, unknown=0) is False
+
+def test_fire_scheduled_announce_owner_gate(monkeypatch, main_mod):
+    import asyncio as _aio
+    from types import SimpleNamespace
+    submitted = []
+    class FakeQueue:
+        def submit(self, job):
+            submitted.append(job)
+            return 0
+    async def fake_resolve(name, style):
+        return SimpleNamespace(style_id=3, name="ずんだもん", style_name="ノーマル")
+    monkeypatch.setattr(main_mod, "resolve_auto_speaker", fake_resolve)
+    monkeypatch.setattr(main_mod, "queue", FakeQueue())
+    monkeypatch.setattr(main_mod, "PRESENCE_ENABLED", True)
+
+    def set_owner_status(status):
+        monkeypatch.setattr(main_mod.presence_store, "owner_status", lambda: status)
+
+    # 全オーナー端末が外出中 → 実行しない
+    set_owner_status({"owners": 2, "home": 0, "unknown": 0})
+    _aio.run(main_mod.fire_scheduled_announce())
+    assert submitted == []
+    # 1台でも在室 → 実行する
+    set_owner_status({"owners": 2, "home": 1, "unknown": 0})
+    _aio.run(main_mod.fire_scheduled_announce())
+    assert len(submitted) == 1
+    # 状態未確認のオーナー端末がある → 実行する (鳴らなさすぎ防止)
+    set_owner_status({"owners": 1, "home": 0, "unknown": 1})
+    _aio.run(main_mod.fire_scheduled_announce())
+    assert len(submitted) == 2
+    # 入退室監視が無効なら在席状態は古い可能性があるためゲートしない
+    monkeypatch.setattr(main_mod, "PRESENCE_ENABLED", False)
+    set_owner_status({"owners": 1, "home": 0, "unknown": 0})
+    _aio.run(main_mod.fire_scheduled_announce())
+    assert len(submitted) == 3
