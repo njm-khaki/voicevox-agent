@@ -5,7 +5,7 @@ import { api } from "./api/client";
 import { TOPICS, topicById, type Topic } from "./topics";
 import { Devices } from "./devices";
 import { PresenceHistory } from "./history";
-import { speakerIdFromSelection } from "./speaker";
+import { buildAnnounceBody, type AnnounceMode } from "./announceRequest";
 import { announceMachine, announceStatusView, isAnnounceBusy, type AnnounceEvent } from "./announceMachine";
 import { createLoadMachine, loadData, type LoadEvent } from "./loadMachine";
 import { sendChecked } from "./stateMachine";
@@ -15,9 +15,13 @@ const speakersMachine = createLoadMachine<Speaker[]>("speakers");
 
 function Announce() {
   // 固定URLのクエリで初期値を指定できる: /?prompt=...&speaker_id=3&topic=news (speaker_id 未指定ならランダム)
+  // 直接読み上げは /?text=... (text 指定時は直接読み上げモードで開く)
   const q = new URLSearchParams(location.search);
   const initialTopic = topicById(q.get("topic"));
+  const [mode, setMode] = useState<AnnounceMode>(q.get("text") !== null ? "direct" : "generate");
+  const [submittedMode, setSubmittedMode] = useState<AnnounceMode>("generate");  // 実行中ジョブの表示用 (途中で切替えても表示がぶれない)
   const [prompt, setPrompt] = useState(q.get("prompt") ?? initialTopic?.prompt ?? "");
+  const [text, setText] = useState(q.get("text") ?? "");
   const [speakerId, setSpeakerId] = useState(q.get("speaker_id") ?? "");  // "" = ランダム
   const [selectedTopic, setSelectedTopic] = useState<string | null>(initialTopic?.id ?? null);
   const [useSearch, setUseSearch] = useState(true); // 検索グラウンディングは既定ON (話題によらない)
@@ -28,7 +32,7 @@ function Announce() {
   const [job, , jobActor] = useMachine(announceMachine);
   const jobValue = job.value;
   const busy = isAnnounceBusy(jobValue);
-  const statusView = announceStatusView(jobValue, job.context);
+  const statusView = announceStatusView(jobValue, job.context, submittedMode);
   const dispatchSpeakers = (event: LoadEvent<Speaker[]>) => sendChecked(speakersActor, event);
   const dispatchJob = (event: AnnounceEvent) => sendChecked(jobActor, event);
   // タブ切替で画面が破棄されたらポーリングを止める (サーバー側の再生は継続する)
@@ -55,8 +59,10 @@ function Announce() {
     // 作成は 202 で即座に受理され、以後はリソースの状態をポーリングして進捗を表示する。
     // 進捗は announceMachine のイベントとして dispatch し、表示は状態から導出する
     if (busy) return;   // 二重送信は状態マシンでも禁止されるが、通常操作ではここで止める
+    setSubmittedMode(mode);
     dispatchJob({ type: "SUBMIT" });
-    const { data, error } = await api.POST("/api/v1/announcements", { body: { prompt, speaker_id: speakerIdFromSelection(speakerId), speed_scale: 1.0, use_search: useSearch } });
+    const { data, error } = await api.POST("/api/v1/announcements",
+      { body: buildAnnounceBody(mode, prompt, text, speakerId, useSearch) });
     if (error || !data) { dispatchJob({ type: "SUBMIT_FAILED", message: "エラーが発生しました。APIサーバーのログを確認してください。" }); return; }
     const id = data.id;
     dispatchJob({ type: "ACCEPTED", announcementId: id });
@@ -73,28 +79,46 @@ function Announce() {
   }
   return (<>
     <section className="card">
-      <div className="field"><span>話題を選ぶ</span>
+      <div className="field"><span>読み上げモード</span>
         <div className="chips">
-          {TOPICS.map(t => (
-            <button key={t.id} className={selectedTopic === t.id ? "chip active" : "chip"} onClick={() => selectTopic(t)}>
-              {t.label}
-            </button>))}
+          <button className={mode === "generate" ? "chip active" : "chip"} onClick={() => setMode("generate")}>AI生成</button>
+          <button className={mode === "direct" ? "chip active" : "chip"} onClick={() => setMode("direct")}>直接読み上げ</button>
         </div>
       </div>
-      <label className="field"><span>プロンプト</span>
-        <textarea className="textarea" value={prompt} onChange={e => editPrompt(e.target.value)} rows={6}
-          placeholder="例: 朝の挨拶を元気よく30秒くらいで" /></label>
+      {mode === "generate" && (
+        <div className="field"><span>話題を選ぶ</span>
+          <div className="chips">
+            {TOPICS.map(t => (
+              <button key={t.id} className={selectedTopic === t.id ? "chip active" : "chip"} onClick={() => selectTopic(t)}>
+                {t.label}
+              </button>))}
+          </div>
+        </div>
+      )}
+      {mode === "generate" ? (
+        <label className="field"><span>プロンプト</span>
+          <textarea className="textarea" value={prompt} onChange={e => editPrompt(e.target.value)} rows={6} maxLength={2000}
+            placeholder="例: 朝の挨拶を元気よく30秒くらいで" /></label>
+      ) : (
+        <label className="field"><span>読み上げる文章</span>
+          <textarea className="textarea" value={text} onChange={e => setText(e.target.value)} rows={6} maxLength={2000}
+            placeholder="例: お風呂が沸きました。そろそろ入ってください。" /></label>
+      )}
       <label className="field"><span>キャラクター</span>
         <select className="select" value={speakerId} onChange={e => setSpeakerId(e.target.value)}>
           <option value="">ランダム</option>
           {speakers.map(s => <option key={s.style_id} value={s.style_id}>{s.name}（{s.style_name}）</option>)}
         </select></label>
       {speakersState.matches("error") && <p className="field-error">{speakersState.context.message}</p>}
-      <label className="check-row">
-        <input type="checkbox" checked={useSearch} onChange={e => setUseSearch(e.target.checked)} />
-        最新情報を検索してから生成する（ニュース・天気など）
-      </label>
-      <button className="btn btn-primary" disabled={busy || !prompt} onClick={submit}>{busy ? "処理中…" : "生成して読み上げる"}</button>
+      {mode === "generate" && (
+        <label className="check-row">
+          <input type="checkbox" checked={useSearch} onChange={e => setUseSearch(e.target.checked)} />
+          最新情報を検索してから生成する（ニュース・天気など）
+        </label>
+      )}
+      <button className="btn btn-primary" disabled={busy || !(mode === "generate" ? prompt.trim() : text.trim())} onClick={submit}>
+        {busy ? "処理中…" : mode === "generate" ? "生成して読み上げる" : "読み上げる"}
+      </button>
       {statusView && <p className={`status ${statusView.tone}`}><span className="dot" />{statusView.message}</p>}
       {job.matches("completed") && job.context.text && <blockquote className="generated">{job.context.text}</blockquote>}
     </section>

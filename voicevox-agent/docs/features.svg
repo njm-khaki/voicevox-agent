@@ -1,0 +1,77 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 1080" font-family="M PLUS 1p, sans-serif">
+<defs><linearGradient id="hdr" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#227a54"/><stop offset="1" stop-color="#2f9e6e"/></linearGradient></defs>
+<rect width="1600" height="1080" fill="#f4f7f5"/>
+<rect width="1600" height="170" fill="url(#hdr)"/>
+<rect x="70" y="68" width="15" height="34" rx="7" fill="#ffffff" opacity="0.92"/>
+<rect x="96" y="56" width="15" height="58" rx="7" fill="#ffffff" opacity="0.92"/>
+<rect x="122" y="44" width="15" height="82" rx="7" fill="#ffffff" opacity="0.92"/>
+<rect x="148" y="62" width="15" height="46" rx="7" fill="#ffffff" opacity="0.92"/>
+<text x="205" y="82" font-size="54" font-weight="bold" fill="#ffffff">VOICEVOX Agent</text>
+<text x="208" y="128" font-size="25" fill="#dff3e8">おうちの音声エージェント — 読み上げ・お知らせ・見守り</text>
+<text x="1530" y="128" font-size="21" text-anchor="end" fill="#dff3e8">自宅サーバーで動く、家族のための声</text>
+<rect x="60" y="205" width="474" height="300" rx="18" fill="#ffffff" stroke="#dde5df" stroke-width="1.5"/>
+<rect x="60" y="205" width="474" height="10" rx="5" fill="#2f9e6e"/>
+<circle cx="112" cy="273" r="30" fill="#2f9e6e"/>
+<text x="112" y="284" font-size="26" font-weight="bold" text-anchor="middle" fill="#ffffff">01</text>
+<text x="160" y="285" font-size="33" font-weight="bold" fill="#1a202c">AI生成読み上げ</text>
+<text x="96" y="345" font-size="23" fill="#3d4a42">プロンプトを送ると、キャラクターの</text>
+<text x="96" y="385" font-size="23" fill="#3d4a42">話し方で原稿を生成して読み上げます</text>
+<text x="96" y="425" font-size="23" fill="#3d4a42">話題プリセット8種／最新情報の検索対応</text>
+<text x="96" y="465" font-size="23" fill="#3d4a42">話者は既定で毎回ランダム</text>
+<rect x="562" y="205" width="474" height="300" rx="18" fill="#ffffff" stroke="#dde5df" stroke-width="1.5"/>
+<rect x="562" y="205" width="474" height="10" rx="5" fill="#2b6cb0"/>
+<circle cx="614" cy="273" r="30" fill="#2b6cb0"/>
+<text x="614" y="284" font-size="26" font-weight="bold" text-anchor="middle" fill="#ffffff">02</text>
+<text x="662" y="285" font-size="33" font-weight="bold" fill="#1a202c">直接読み上げ</text>
+<text x="598" y="345" font-size="23" fill="#3d4a42">入力した文章をそのまま読み上げます</text>
+<text x="598" y="385" font-size="23" fill="#3d4a42">生成を介さないので速く、言い回しも</text>
+<text x="598" y="425" font-size="23" fill="#3d4a42">ぶれません。定型の連絡に最適です</text>
+<text x="598" y="465" font-size="23" fill="#3d4a42">固定URL（?text=）からも開けます</text>
+<rect x="1064" y="205" width="474" height="300" rx="18" fill="#ffffff" stroke="#dde5df" stroke-width="1.5"/>
+<rect x="1064" y="205" width="474" height="10" rx="5" fill="#b7791f"/>
+<circle cx="1116" cy="273" r="30" fill="#b7791f"/>
+<text x="1116" y="284" font-size="26" font-weight="bold" text-anchor="middle" fill="#ffffff">03</text>
+<text x="1164" y="285" font-size="33" font-weight="bold" fill="#1a202c">毎朝の目覚まし</text>
+<text x="1100" y="345" font-size="23" fill="#3d4a42">毎日7:00に、挨拶＋主要ニュース3件</text>
+<text x="1100" y="385" font-size="23" fill="#3d4a42">＋応援の言葉を自動で読み上げます</text>
+<text x="1100" y="425" font-size="23" fill="#3d4a42">話者は毎回ランダムなキャラクター</text>
+<text x="1100" y="465" font-size="23" fill="#3d4a42">全オーナー外出中は実行しません</text>
+<rect x="60" y="533" width="474" height="300" rx="18" fill="#ffffff" stroke="#dde5df" stroke-width="1.5"/>
+<rect x="60" y="533" width="474" height="10" rx="5" fill="#805ad5"/>
+<circle cx="112" cy="601" r="30" fill="#805ad5"/>
+<text x="112" y="612" font-size="26" font-weight="bold" text-anchor="middle" fill="#ffffff">04</text>
+<text x="160" y="613" font-size="33" font-weight="bold" fill="#1a202c">入退室アナウンス</text>
+<text x="96" y="673" font-size="23" fill="#3d4a42">登録端末の在席をARPスキャンで監視</text>
+<text x="96" y="713" font-size="23" fill="#3d4a42">「いってらっしゃい」「おかえりなさい」</text>
+<text x="96" y="753" font-size="23" fill="#3d4a42">を音声でお知らせします</text>
+<text x="96" y="793" font-size="23" fill="#3d4a42">入室時は外出時間も伝えます</text>
+<rect x="562" y="533" width="474" height="300" rx="18" fill="#ffffff" stroke="#dde5df" stroke-width="1.5"/>
+<rect x="562" y="533" width="474" height="10" rx="5" fill="#b83280"/>
+<circle cx="614" cy="601" r="30" fill="#b83280"/>
+<text x="614" y="612" font-size="26" font-weight="bold" text-anchor="middle" fill="#ffffff">05</text>
+<text x="662" y="613" font-size="33" font-weight="bold" fill="#1a202c">オーナー機能</text>
+<text x="598" y="673" font-size="23" fill="#3d4a42">端末をオーナーとして登録できます</text>
+<text x="598" y="713" font-size="23" fill="#3d4a42">（複数端末に登録可能）</text>
+<text x="598" y="753" font-size="23" fill="#3d4a42">全オーナーが外出中の日は、</text>
+<text x="598" y="793" font-size="23" fill="#3d4a42">目覚ましを自動でOFFにします</text>
+<rect x="1064" y="533" width="474" height="300" rx="18" fill="#ffffff" stroke="#dde5df" stroke-width="1.5"/>
+<rect x="1064" y="533" width="474" height="10" rx="5" fill="#2c7a7b"/>
+<circle cx="1116" cy="601" r="30" fill="#2c7a7b"/>
+<text x="1116" y="612" font-size="26" font-weight="bold" text-anchor="middle" fill="#ffffff">06</text>
+<text x="1164" y="613" font-size="33" font-weight="bold" fill="#1a202c">入退室履歴</text>
+<text x="1100" y="673" font-size="23" fill="#3d4a42">入室・退出を新しい順に一覧表示</text>
+<text x="1100" y="713" font-size="23" fill="#3d4a42">端末・期間（開始日・終了日）で</text>
+<text x="1100" y="753" font-size="23" fill="#3d4a42">絞り込み、50件ごとにページング</text>
+<text x="1100" y="793" font-size="23" fill="#3d4a42">日別外出時間のグラフ表示つき</text>
+<rect x="60" y="867" width="1480" height="104" rx="18" fill="#1f2a24"/>
+<text x="133" y="929" font-size="22" font-weight="bold" fill="#ffffff">Web画面（3タブ）</text>
+<text x="335" y="929" font-size="22" fill="#7fd6a8">→</text>
+<text x="377" y="929" font-size="22" font-weight="bold" fill="#ffffff">API（キュー＋状態マシン）</text>
+<text x="676" y="929" font-size="22" fill="#7fd6a8">→</text>
+<text x="718" y="929" font-size="22" font-weight="bold" fill="#ffffff">Gemini生成／VOICEVOX合成</text>
+<text x="1039" y="929" font-size="22" fill="#7fd6a8">→</text>
+<text x="1081" y="929" font-size="22" font-weight="bold" fill="#ffffff">スピーカーで再生</text>
+<text x="1271" y="929" font-size="22" fill="#7fd6a8">→</text>
+<text x="1313" y="929" font-size="22" font-weight="bold" fill="#ffffff">音声は自動削除</text>
+<text x="800" y="1052" font-size="20" text-anchor="middle" fill="#718078">Docker Compose で自宅サーバーに構築 ／ 家庭内LAN専用（インターネットへ直接公開しません）</text>
+</svg>

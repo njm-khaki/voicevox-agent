@@ -13,6 +13,7 @@
   (Docker の名前付きボリューム上に置くため、コンテナを落としても保持される)。
 """
 import ipaddress, logging, os, re, socket, sqlite3, struct, subprocess, threading, time
+from datetime import datetime, timedelta, timezone
 from typing import TypedDict
 from pathlib import Path
 
@@ -145,6 +146,7 @@ class PresenceStore:
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 mac TEXT NOT NULL UNIQUE,
                 name TEXT NOT NULL,
+                is_owner INTEGER NOT NULL DEFAULT 0,
                 created_at REAL NOT NULL);
             CREATE TABLE IF NOT EXISTS presence_state (
                 mac TEXT PRIMARY KEY,
@@ -155,12 +157,18 @@ class PresenceStore:
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 mac TEXT NOT NULL, name TEXT NOT NULL, kind TEXT NOT NULL,
                 at REAL NOT NULL, absence_sec REAL);
+            CREATE INDEX IF NOT EXISTS idx_events_at ON events(at);
             """)
+            # 既存DBへのマイグレーション (is_owner 列が無い旧バージョンから)
+            columns = {r["name"] for r in self._conn.execute("PRAGMA table_info(devices)")}
+            if "is_owner" not in columns:
+                self._conn.execute(
+                    "ALTER TABLE devices ADD COLUMN is_owner INTEGER NOT NULL DEFAULT 0")
 
     def list_devices(self) -> list[dict]:
         with self._lock:
             rows = self._conn.execute(
-                """SELECT d.id, d.mac, d.name, d.created_at,
+                """SELECT d.id, d.mac, d.name, d.is_owner, d.created_at,
                           s.present AS present, s.left_at AS left_at, s.last_seen AS last_seen
                    FROM devices d LEFT JOIN presence_state s ON s.mac = d.mac
                    ORDER BY d.id""").fetchall()
@@ -169,25 +177,41 @@ class PresenceStore:
     def get_device(self, device_id: int) -> dict | None:
         return next((d for d in self.list_devices() if d["id"] == device_id), None)
 
-    def add_device(self, mac: str, name: str) -> dict:
+    def add_device(self, mac: str, name: str, is_owner: bool = False) -> dict:
         try:
             with self._lock, self._conn:
                 cur = self._conn.execute(
-                    "INSERT INTO devices (mac, name, created_at) VALUES (?, ?, ?)",
-                    (mac, name, time.time()))
+                    "INSERT INTO devices (mac, name, is_owner, created_at) VALUES (?, ?, ?, ?)",
+                    (mac, name, 1 if is_owner else 0, time.time()))
                 device_id = cur.lastrowid
         except sqlite3.IntegrityError:
             raise ValueError(f"MACアドレス {mac} は既に登録されています")
         return next(d for d in self.list_devices() if d["id"] == device_id)
 
-    def update_device(self, device_id: int, name: str) -> dict | None:
-        """氏名を変更する。対象が無ければ None。"""
+    def update_device(self, device_id: int, name: str, is_owner: bool = False) -> dict | None:
+        """氏名とオーナー区分を変更する。対象が無ければ None。"""
         with self._lock, self._conn:
             cur = self._conn.execute(
-                "UPDATE devices SET name = ? WHERE id = ?", (name, device_id))
+                "UPDATE devices SET name = ?, is_owner = ? WHERE id = ?",
+                (name, 1 if is_owner else 0, device_id))
             if cur.rowcount == 0:
                 return None
         return next((d for d in self.list_devices() if d["id"] == device_id), None)
+
+    def owner_status(self) -> dict:
+        """オーナー端末の在席状況を返す (目覚ましの実行可否判定用)。
+
+        owners: オーナー端末の総数 / home: 在室中 / unknown: 状態未確認
+        (登録直後でまだスキャンされていない等)。
+        """
+        with self._lock:
+            rows = self._conn.execute(
+                """SELECT s.present AS present
+                   FROM devices d LEFT JOIN presence_state s ON s.mac = d.mac
+                   WHERE d.is_owner = 1""").fetchall()
+        return {"owners": len(rows),
+                "home": sum(1 for r in rows if r["present"]),
+                "unknown": sum(1 for r in rows if r["present"] is None)}
 
     def delete_device(self, device_id: int) -> bool:
         with self._lock, self._conn:
@@ -219,18 +243,97 @@ class PresenceStore:
                 "INSERT INTO events (mac, name, kind, at, absence_sec) VALUES (?, ?, ?, ?, ?)",
                 (mac, name, kind, at, absence_sec))
 
-    def list_events(self, limit: int = 50, mac: str | None = None) -> list[dict]:
-        """入退室履歴を新しい順に返す。"""
+    @staticmethod
+    def _event_filter(mac: str | None, since: float | None,
+                      until: float | None) -> tuple[str, list]:
+        conditions: list[str] = []
+        params: list = []
+        if mac is not None:
+            conditions.append("mac = ?"); params.append(mac)
+        if since is not None:
+            conditions.append("at >= ?"); params.append(since)
+        if until is not None:
+            conditions.append("at < ?"); params.append(until)
+        where = f" WHERE {' AND '.join(conditions)}" if conditions else ""
+        return where, params
+
+    def list_events(self, limit: int = 50, mac: str | None = None,
+                    since: float | None = None, until: float | None = None,
+                    offset: int = 0) -> list[dict]:
+        """入退室履歴を新しい順に返す。since 以上・until 未満 (epoch秒) で期間を絞り込める。"""
+        where, params = self._event_filter(mac, since, until)
         with self._lock:
-            if mac is not None:
-                rows = self._conn.execute(
-                    "SELECT id, mac, name, kind, at, absence_sec FROM events"
-                    " WHERE mac = ? ORDER BY at DESC, id DESC LIMIT ?", (mac, limit)).fetchall()
-            else:
-                rows = self._conn.execute(
-                    "SELECT id, mac, name, kind, at, absence_sec FROM events"
-                    " ORDER BY at DESC, id DESC LIMIT ?", (limit,)).fetchall()
+            rows = self._conn.execute(
+                "SELECT id, mac, name, kind, at, absence_sec FROM events"
+                f"{where} ORDER BY at DESC, id DESC LIMIT ? OFFSET ?",
+                (*params, limit, offset)).fetchall()
         return [dict(r) for r in rows]
+
+    def list_events_page(self, limit: int = 50, mac: str | None = None,
+                         since: float | None = None, until: float | None = None,
+                         offset: int = 0) -> tuple[list[dict], int]:
+        """ページ分の一覧と絞り込み後の総件数を返す。
+
+        両者を同一ロック内で取得し、同時挿入で総件数とページ内容がずれないようにする。
+        """
+        where, params = self._event_filter(mac, since, until)
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT id, mac, name, kind, at, absence_sec FROM events"
+                f"{where} ORDER BY at DESC, id DESC LIMIT ? OFFSET ?",
+                (*params, limit, offset)).fetchall()
+            row = self._conn.execute(
+                f"SELECT COUNT(*) AS n FROM events{where}", params).fetchone()
+        return [dict(r) for r in rows], int(row["n"])
+
+    def daily_absence(self, mac: str | None = None,
+                      since: float | None = None,
+                      until: float | None = None) -> list[dict]:
+        """日別 (日本時間) の外出時間合計を返す。
+
+        日付を跨ぐ外出は、退出から帰宅までの区間を日本時間の日ごとに分割して計上する
+        (例: 20:00退出・翌8:00帰宅なら当日に4時間・翌日に8時間)。
+        count は帰宅した日に数える。外出中の分や外出時間が不明な分は含まない。
+        期間指定時は、期間と重なる区間だけを切り取って計上する。
+        """
+        conditions = ["kind = 'returned'", "absence_sec IS NOT NULL"]
+        params: list = []
+        if mac is not None:
+            conditions.append("mac = ?"); params.append(mac)
+        if since is not None:
+            conditions.append("at >= ?"); params.append(since)         # 帰宅が期間開始以降（履歴APIの since 境界と一致）
+        if until is not None:
+            conditions.append("at - absence_sec < ?"); params.append(until)  # 退出が期間終了より前
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT at, absence_sec FROM events"
+                f" WHERE {' AND '.join(conditions)} ORDER BY at", params).fetchall()
+        jst = timezone(timedelta(hours=9))
+        totals: dict[str, float] = {}
+        counts: dict[str, int] = {}
+        for r in rows:
+            end = float(r["at"])
+            # 異常な外出時間で日分割ループが暴走しないよう、最大でも約10年分に丸める
+            start = end - min(max(float(r["absence_sec"]), 0.0), 3660 * 86400.0)
+            if since is not None:
+                start = max(start, since)
+            if until is not None:
+                end = min(end, until)
+            return_day = datetime.fromtimestamp(float(r["at"]), jst).date().isoformat()
+            if (since is None or float(r["at"]) >= since) and (until is None or float(r["at"]) < until):
+                counts[return_day] = counts.get(return_day, 0) + 1
+                totals.setdefault(return_day, 0.0)   # 外出0秒でも帰宅回数を落とさない
+            cursor = start
+            while cursor < end:
+                day_start = datetime.fromtimestamp(cursor, jst).replace(
+                    hour=0, minute=0, second=0, microsecond=0)
+                next_day = (day_start + timedelta(days=1)).timestamp()
+                segment_end = min(end, next_day)
+                day = day_start.date().isoformat()
+                totals[day] = totals.get(day, 0.0) + (segment_end - cursor)
+                cursor = segment_end
+        return [{"date": day, "absence_sec": totals[day],
+                 "count": counts.get(day, 0)} for day in sorted(totals)]
 
 # ---------- ネットワークスキャン ----------
 ETH_P_ARP = 0x0806

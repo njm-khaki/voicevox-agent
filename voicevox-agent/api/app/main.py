@@ -13,10 +13,10 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 import httpx
 from fastapi import FastAPI, HTTPException, Query, Response
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 from app.presence import (PresenceStore, PresenceTracker, format_absence,
                           normalize_mac, scan_present_macs)
-from app.scheduler import compute_next_fire, parse_hhmm
+from app.scheduler import compute_next_fire, owner_gate_allows, parse_hhmm
 from app.state_machine import AnnounceJob, AnnounceQueue, InvalidTransitionError, JobEvent, JobState
 
 log = logging.getLogger("voicevox_agent")
@@ -120,8 +120,11 @@ async def lifespan(app: FastAPI):
                  PRESENCE_SCAN_INTERVAL_SEC, PRESENCE_LEAVE_AGING_SEC,
                  PRESENCE_RETURN_CONFIRM_SCANS, PRESENCE_DB_PATH)
     if SCHEDULE_ENABLED:
-        log.info("schedule enabled: daily %02d:%02d (%s) speaker=%s",
-                 SCHEDULE_HOUR, SCHEDULE_MINUTE, SCHEDULE_TIMEZONE, SCHEDULE_SPEAKER_NAME or "ランダム")
+        owners = presence_store.owner_status()["owners"]
+        log.info("schedule enabled: daily %02d:%02d (%s) speaker=%s owner_devices=%d%s",
+                 SCHEDULE_HOUR, SCHEDULE_MINUTE, SCHEDULE_TIMEZONE,
+                 SCHEDULE_SPEAKER_NAME or "ランダム", owners,
+                 " (全オーナー外出時は目覚ましOFF)" if owners and PRESENCE_ENABLED else "")
     yield
     app.state.worker.cancel()
     if app.state.scheduler:
@@ -130,25 +133,40 @@ async def lifespan(app: FastAPI):
         app.state.presence.cancel()
     await app.state.http.aclose()
 
-app = FastAPI(title="VOICEVOX Agent API", version="2.10.2", lifespan=lifespan,
+app = FastAPI(title="VOICEVOX Agent API", version="2.15.7", lifespan=lifespan,
               description="プロンプトから文章を生成し、VOICEVOXで合成してサーバーのスピーカーで再生するAPI")
 # CORSは同一オリジン配信 (nginx中継) では不要。Vite開発サーバー等、必要な送信元だけを .env で許可する
 _origins = [o.strip() for o in os.getenv("CORS_ORIGINS", "http://localhost:5173").split(",") if o.strip()]
-app.add_middleware(CORSMiddleware, allow_origins=_origins, allow_methods=["*"], allow_headers=["*"])
+app.add_middleware(CORSMiddleware, allow_origins=_origins, allow_methods=["*"], allow_headers=["*"],
+                   expose_headers=["X-Total-Count"])  # ページングの総件数を別オリジンでも読めるように
 
 class Speaker(BaseModel):
     name: str; speaker_uuid: str; style_id: int; style_name: str
 class AnnounceRequest(BaseModel):
-    prompt: str = Field(min_length=1, max_length=2000, description="AIに文章を作らせる指示")
+    prompt: str | None = Field(default=None, min_length=1, max_length=2000, description="AIに文章を作らせる指示 (生成モード)。text とは排他で、どちらか一方を必ず指定する")
+    text: str | None = Field(default=None, min_length=1, max_length=2000, description="直接読み上げる文章 (直接読み上げモード)。Gemini生成を介さずそのまま読み上げる。prompt とは排他")
     speaker_id: int | None = Field(default=None, description="VOICEVOX style id。未指定の場合は DEFAULT_SPEAKER_ID、それも無ければランダムに選ぶ")
     speed_scale: float = Field(default=1.0, ge=0.5, le=2.0)
-    extra_instruction: str | None = Field(default=None, description="口調などの追加指示")
-    use_search: bool = Field(default=True, description="Gemini の Google 検索グラウンディングを使うか (既定: 使う)。false にするとモデルの知識のみで生成する")
+    extra_instruction: str | None = Field(default=None, description="口調などの追加指示 (生成モードのみ)")
+    use_search: bool | None = Field(default=None, description="Gemini の Google 検索グラウンディングを使うか (生成モードのみ。未指定は使う)。false にするとモデルの知識のみで生成する")
+
+    @model_validator(mode="after")
+    def _validate_mode(self):
+        if bool(self.prompt) == bool(self.text):
+            raise ValueError("prompt (生成モード) と text (直接読み上げモード) のどちらか一方を指定してください")
+        if self.text is not None:
+            if not self.text.strip():
+                raise ValueError("text には読み上げる文章を指定してください")
+            if self.extra_instruction is not None or self.use_search is not None:
+                raise ValueError("extra_instruction / use_search は生成モード (prompt 指定時) のみ指定できます")
+        elif self.prompt is not None and not self.prompt.strip():
+            raise ValueError("prompt には指示内容を指定してください")
+        return self
 class AnnouncementError(BaseModel):
     status: int; detail: str
 class AnnouncementOut(BaseModel):
     """アナウンス (読み上げジョブ) リソースの表現。"""
-    id: str; state: str; source: str
+    id: str; state: str; source: str; mode: str
     prompt: str; speaker_id: int; speaker_name: str
     generated_text: str | None = None
     error: AnnouncementError | None = None
@@ -156,9 +174,11 @@ class AnnouncementOut(BaseModel):
 
 def _announcement_out(job: AnnounceJob) -> AnnouncementOut:
     req = job.req
+    mode = ("preset" if job.source == "presence"
+            else "direct" if req is not None and req.text else "generate")
     return AnnouncementOut(
-        id=job.request_id, state=job.state.value, source=job.source,
-        prompt=job.preset_text if job.preset_text else (req.prompt if req else ""),
+        id=job.request_id, state=job.state.value, source=job.source, mode=mode,
+        prompt=job.preset_text if job.preset_text else ((req.prompt or "") if req else ""),
         speaker_id=job.speaker.style_id if job.speaker else 0, speaker_name=job.speaker_name,  # 解決済みの話者を正とする
         generated_text=job.generated_text or None,
         error=(AnnouncementError(status=job.error_status, detail=job.error_detail)
@@ -180,7 +200,8 @@ async def health():
             "queue_waiting": queue.waiting_count,
             "schedule": {"enabled": SCHEDULE_ENABLED,
                          "time": f"{SCHEDULE_HOUR:02d}:{SCHEDULE_MINUTE:02d}",
-                         "timezone": SCHEDULE_TIMEZONE, "speaker": SCHEDULE_SPEAKER_NAME or "ランダム"},
+                         "timezone": SCHEDULE_TIMEZONE, "speaker": SCHEDULE_SPEAKER_NAME or "ランダム",
+                         "owner_gate": _owner_gate_status()},
             "active_jobs": queue.snapshot()}
 
 async def fetch_speakers() -> list[Speaker]:
@@ -298,13 +319,15 @@ async def generate_text(req: AnnounceRequest, speaker: Speaker) -> str:
         f"【長さ】最大 {MAX_TEXT_CHARS} 文字"
     )
     if req.extra_instruction: system += f"\n【追加の口調指示】{req.extra_instruction}"
+    if not req.prompt:
+        raise HTTPException(500, "内部エラーが発生しました: 生成モードで prompt が未指定です")
     # ユーザー入力は「依頼内容」として明示的に区切って渡す (入力文そのものを読み上げさせない)
     user = (
         "次の【依頼内容】に沿って、キャラクターが読み上げる原稿を作成してください。\n"
         "依頼内容は「何を話すか」の指示であり、その文面自体を原稿に含めないでください。\n"
         f"【依頼内容】\n{req.prompt}"
     )
-    text = await run_gemini(system, user, use_search=req.use_search)
+    text = await run_gemini(system, user, use_search=req.use_search is not False)
     if not text: raise HTTPException(502, "Geminiが空の文章を返しました")
     return _trim_at_sentence(text)
 
@@ -501,6 +524,13 @@ async def resolve_auto_speaker(pinned_name: str, pinned_style: str) -> Speaker:
         return await resolve_speaker_by_name(pinned_name, pinned_style)
     return await resolve_random_speaker()
 
+def _owner_gate_status() -> dict:
+    """目覚ましのオーナーゲート状態 (確認用)。will_run は現時点で発火したら実行されるか。"""
+    status = presence_store.owner_status()
+    will_run = (not PRESENCE_ENABLED
+                or owner_gate_allows(status["owners"], status["home"], status["unknown"]))
+    return {**status, "presence_enabled": PRESENCE_ENABLED, "will_run": will_run}
+
 def _schedule_tz():
     try:
         return ZoneInfo(SCHEDULE_TIMEZONE)
@@ -511,7 +541,14 @@ def _schedule_tz():
 async def fire_scheduled_announce() -> None:
     """定期タスクの発火: 目覚まし+ニュースのジョブをキューに積む (応答は待たない)。
     話者は SCHEDULE_SPEAKER_NAME が未指定なら毎回ランダムに選ぶ。
-    VOICEVOX が一時的に応答しない場合は 5 分間隔で最大3回まで再試行する。"""
+    VOICEVOX が一時的に応答しない場合は 5 分間隔で最大3回まで再試行する。
+    オーナー端末が登録されていて全て外出中の場合は実行しない (不在時OFF)。"""
+    if PRESENCE_ENABLED:
+        status = presence_store.owner_status()
+        if not owner_gate_allows(status["owners"], status["home"], status["unknown"]):
+            log.info("schedule: オーナー端末が全て外出中のため目覚ましを実行しません (owners=%d)",
+                     status["owners"])
+            return
     speaker = None
     for attempt in range(3):
         try:
@@ -556,16 +593,18 @@ def _iso(ts: float | None) -> str | None:
 class DeviceCreate(BaseModel):
     mac: str = Field(description="MACアドレス (aa:bb:cc:dd:ee:ff 形式)")
     name: str = Field(min_length=1, max_length=50, description="氏名")
+    is_owner: bool = Field(default=False, description="オーナー端末かどうか。全オーナー端末が外出中だと目覚ましを実行しない (複数登録可)")
 class DevicePut(BaseModel):
     """PUT 用: 変更可能な表現全体。mac は任意だが、送る場合は登録済みと一致しなければならない。"""
     name: str = Field(description="氏名 (前後の空白は除去される)")
     mac: str | None = Field(default=None, description="MACアドレス (省略時は変更なし扱い)")
+    is_owner: bool = Field(default=False, description="オーナー端末かどうか (PUT は表現全体の置き換えのため、省略すると false になる)")
 class DeviceOut(BaseModel):
-    id: int; mac: str; name: str
+    id: int; mac: str; name: str; is_owner: bool
     present: bool | None = None; left_at: str | None = None; last_seen: str | None = None
 
 def _device_out(d: dict) -> DeviceOut:
-    return DeviceOut(id=d["id"], mac=d["mac"], name=d["name"],
+    return DeviceOut(id=d["id"], mac=d["mac"], name=d["name"], is_owner=bool(d["is_owner"]),
                      present=None if d["present"] is None else bool(d["present"]),
                      left_at=_iso(d["left_at"]), last_seen=_iso(d["last_seen"]))
 
@@ -573,28 +612,70 @@ def _device_out(d: dict) -> DeviceOut:
 async def list_devices():
     return [_device_out(d) for d in presence_store.list_devices()]
 
-class PresenceEventOut(BaseModel):
-    id: int; device_id: int | None = None; mac: str; name: str; kind: str
-    at: str; absence_sec: float | None = None; absence_text: str | None = None
 
-@app.get("/api/v1/presence/events", response_model=list[PresenceEventOut], tags=["presence"])
-async def list_presence_events(limit: int = Query(50, ge=1, le=200),
-                               device_id: int | None = None):
-    """入退室履歴を新しい順に返す。device_id を指定するとその端末だけに絞る。"""
+def _presence_filter(device_id: int | None, since: datetime | None,
+                     until: datetime | None) -> tuple[str | None, float | None, float | None]:
+    """履歴・集計API共通の絞り込み条件を検証して (mac, since_ts, until_ts) に変換する。"""
+    def _epoch(dt: datetime | None) -> float | None:
+        if dt is None:
+            return None
+        return (dt if dt.tzinfo else dt.replace(tzinfo=_JST)).timestamp()
+    since_ts, until_ts = _epoch(since), _epoch(until)
+    if since_ts is not None and until_ts is not None and since_ts >= until_ts:
+        raise HTTPException(400, "since は until より前の日時を指定してください")
     mac = None
     if device_id is not None:
         device = presence_store.get_device(device_id)
         if device is None:
             raise HTTPException(404, f"デバイス {device_id} は登録されていません")
         mac = device["mac"]
+    return mac, since_ts, until_ts
+
+class PresenceEventOut(BaseModel):
+    id: int; device_id: int | None = None; mac: str; name: str; kind: str
+    at: str; absence_sec: float | None = None; absence_text: str | None = None
+
+@app.get("/api/v1/presence/events", response_model=list[PresenceEventOut], tags=["presence"])
+async def list_presence_events(response: Response,
+                               limit: int = Query(50, ge=1, le=200),
+                               offset: int = Query(0, ge=0, le=1_000_000_000),
+                               device_id: int | None = None,
+                               since: datetime | None = None,
+                               until: datetime | None = None):
+    """入退室履歴を新しい順に返す。device_id で端末、since/until (ISO 8601) で期間を絞り込める。
+
+    期間は since 以上・until 未満の半開区間。タイムゾーン未指定の場合は日本時間として扱う。
+    limit/offset でページングでき、絞り込み後の総件数を X-Total-Count ヘッダーで返す。
+    """
+    mac, since_ts, until_ts = _presence_filter(device_id, since, until)
     id_by_mac = {d["mac"]: d["id"] for d in presence_store.list_devices()}
+    events, total = presence_store.list_events_page(
+        limit=limit, mac=mac, since=since_ts, until=until_ts, offset=offset)
+    response.headers["X-Total-Count"] = str(total)
     return [PresenceEventOut(
         id=e["id"], device_id=id_by_mac.get(e["mac"]), mac=e["mac"], name=e["name"],
         kind=e["kind"], at=_iso(e["at"]) or "",
         absence_sec=e["absence_sec"],
         absence_text=(format_absence(e["absence_sec"])
                       if e["kind"] == "returned" and e["absence_sec"] is not None else None))
-        for e in presence_store.list_events(limit=limit, mac=mac)]
+        for e in events]
+
+
+class DailyAbsenceOut(BaseModel):
+    date: str; absence_sec: float; count: int
+
+@app.get("/api/v1/presence/absence/daily", response_model=list[DailyAbsenceOut], tags=["presence"])
+async def daily_absence(device_id: int | None = None,
+                        since: datetime | None = None,
+                        until: datetime | None = None):
+    """日別 (日本時間) の外出時間合計を古い順に返す。グラフ表示用。
+
+    外出時間は帰宅した日に計上する。絞り込みは履歴APIと同じ
+    (device_id / since / until、期間は半開区間、TZ未指定は日本時間)。
+    """
+    mac, since_ts, until_ts = _presence_filter(device_id, since, until)
+    return [DailyAbsenceOut(**row)
+            for row in presence_store.daily_absence(mac=mac, since=since_ts, until=until_ts)]
 
 @app.post("/api/v1/devices", response_model=DeviceOut, status_code=201, tags=["devices"])
 async def create_device(body: DeviceCreate):
@@ -605,10 +686,10 @@ async def create_device(body: DeviceCreate):
     if not name:
         raise HTTPException(400, "氏名が空です")
     try:
-        device = presence_store.add_device(mac, name)
+        device = presence_store.add_device(mac, name, body.is_owner)
     except ValueError as e:
         raise HTTPException(409, str(e))
-    log.info("device registered id=%s mac=%s name=%s", device["id"], mac, name)
+    log.info("device registered id=%s mac=%s name=%s owner=%s", device["id"], mac, name, body.is_owner)
     return _device_out(device)
 
 @app.get("/api/v1/devices/{device_id}", response_model=DeviceOut, tags=["devices"])
@@ -635,10 +716,10 @@ async def replace_device(device_id: int, body: DevicePut):
     name = body.name.strip()
     if not name or len(name) > 50:
         raise HTTPException(400, "氏名は1〜50文字で入力してください")
-    device = presence_store.update_device(device_id, name)
+    device = presence_store.update_device(device_id, name, body.is_owner)
     if device is None:
         raise HTTPException(404, "デバイスが見つかりません")
-    log.info("device updated id=%s name=%s", device_id, name)
+    log.info("device updated id=%s name=%s owner=%s", device_id, name, body.is_owner)
     return _device_out(device)
 
 @app.delete("/api/v1/devices/{device_id}", status_code=204, tags=["devices"])
@@ -739,9 +820,10 @@ async def create_announcement(req: AnnounceRequest, response: Response):
         speaker = await resolve_random_speaker()
     req.speaker_id = speaker.style_id   # ジョブ内では解決済み ID に正規化する (合成・表現が参照するため)
     job = AnnounceJob(request_id=str(uuid.uuid4()), req=req, speaker=speaker,
-                      speaker_name=speaker.name, source="web")
+                      speaker_name=speaker.name, preset_text=req.text, source="web")
     ahead = queue.submit(job)
-    log.info("announcement created id=%s speaker=%s waiting_ahead=%d", job.request_id, speaker.name, ahead)
+    log.info("announcement created id=%s mode=%s speaker=%s waiting_ahead=%d",
+             job.request_id, "direct" if req.text else "generate", speaker.name, ahead)
     response.headers["Location"] = f"/api/v1/announcements/{job.request_id}"
     return _announcement_out(job)
 

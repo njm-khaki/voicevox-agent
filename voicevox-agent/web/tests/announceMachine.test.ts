@@ -90,6 +90,15 @@ describe("announceStatusView / isAnnounceBusy", () => {
     expect(isAnnounceBusy("polling")).toBe(true);
   });
 
+  it("直接読み上げモードでは generating を「生成しています」と表示しない", () => {
+    const generating = { ...ctx, serverState: "generating" };
+    expect(announceStatusView("polling", generating, "generate")?.message).toBe("文章を生成しています…");
+    expect(announceStatusView("polling", generating, "direct")?.message).toBe("読み上げを準備しています…");
+    // 他の状態の表示はモードによらない
+    expect(announceStatusView("polling", { ...ctx, serverState: "playing" }, "direct")?.message)
+      .toBe("再生しています…");
+  });
+
   it("エラー判定はメッセージ文字列ではなく状態で行う", () => {
     const failed: AnnounceStateValue = "failed";
     expect(announceStatusView(failed, { ...ctx, message: "状態を取得できませんでした。" })?.tone).toBe("error");

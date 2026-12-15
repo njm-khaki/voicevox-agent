@@ -214,6 +214,34 @@ def test_devices_persist_across_restarts(client, main_mod, play_cmd, monkeypatch
 
 
 # ---------- announcements リソースの設計 (RESTful 化) ----------
+def test_direct_read_aloud_skips_generation(client):
+    # 直接読み上げ: 入力文がそのまま読み上げられ、生成文 (モックの固定文) にはならない
+    body = create_and_wait(client, {"text": "こんにちは。直接読み上げのテストです。", "speaker_id": 3})
+    assert body["state"] == "completed"
+    assert body["mode"] == "direct"
+    assert body["generated_text"] == "こんにちは。直接読み上げのテストです。"
+    assert body["prompt"] == "こんにちは。直接読み上げのテストです。"
+
+def test_direct_read_aloud_long_text_split_synthesis(client):
+    # 長文でも分割合成で読み上げられる (モックエンジンは150文字超の単発合成を拒否する)
+    text = "これは分割合成の確認です。" * 30   # 390文字
+    body = create_and_wait(client, {"text": text, "speaker_id": 3})
+    assert body["state"] == "completed" and body["generated_text"] == text
+
+def test_announce_mode_validation(client):
+    # prompt と text は排他で、どちらか一方が必須
+    assert client.post(ANNOUNCE, json={"prompt": "x", "text": "y"}).status_code == 422
+    assert client.post(ANNOUNCE, json={"speaker_id": 3}).status_code == 422
+    # 生成専用パラメータは直接読み上げでは指定できない
+    assert client.post(ANNOUNCE, json={"text": "y", "extra_instruction": "元気に"}).status_code == 422
+    assert client.post(ANNOUNCE, json={"text": "y", "use_search": False}).status_code == 422
+    # 空白のみは不可
+    assert client.post(ANNOUNCE, json={"text": "   "}).status_code == 422
+    assert client.post(ANNOUNCE, json={"prompt": "   "}).status_code == 422
+    # 生成モードの表現には mode=generate が入る
+    body = create_and_wait(client)
+    assert body["mode"] == "generate"
+
 def test_announcement_not_found(client):
     assert client.get(f"{ANNOUNCE}/no-such-id").status_code == 404
 
@@ -246,6 +274,94 @@ def test_presence_events_endpoint(client, main_mod):
     client.delete(f"/api/v1/devices/{d['id']}")
     ev = client.get("/api/v1/presence/events").json()
     assert len(ev) == 2 and ev[0]["device_id"] is None and ev[0]["name"] == "のじま"
+
+def test_presence_events_period_filter(client, main_mod):
+    from datetime import datetime, timedelta, timezone
+    jst = timezone(timedelta(hours=9))
+    def epoch(y, mo, d, h=0):
+        return datetime(y, mo, d, h, tzinfo=jst).timestamp()
+    store = main_mod.presence_store
+    d = client.post("/api/v1/devices", json={"mac": "AA:BB:CC:DD:EE:32", "name": "のじま"}).json()
+    store.record_event(d["mac"], "のじま", "left", epoch(2026, 12, 10, 8), None)
+    store.record_event(d["mac"], "のじま", "returned", epoch(2026, 12, 11, 19), 126000.0)
+    store.record_event(d["mac"], "のじま", "left", epoch(2026, 12, 12, 7), None)
+    url = "/api/v1/presence/events"
+    # since のみ / until のみ / 両方 (半開区間: since 以上・until 未満)
+    ev = client.get(url, params={"device_id": d["id"], "since": "2026-12-11T00:00:00+09:00"}).json()
+    assert [e["kind"] for e in ev] == ["left", "returned"]
+    ev = client.get(url, params={"device_id": d["id"], "until": "2026-12-12T00:00:00+09:00"}).json()
+    assert [e["kind"] for e in ev] == ["returned", "left"]
+    ev = client.get(url, params={"device_id": d["id"], "since": "2026-12-11T00:00:00+09:00",
+                                 "until": "2026-12-12T00:00:00+09:00"}).json()
+    assert len(ev) == 1 and ev[0]["kind"] == "returned"
+    # 境界: since と同時刻は含み、until と同時刻は含まない
+    ev = client.get(url, params={"device_id": d["id"], "since": "2026-12-11T19:00:00+09:00"}).json()
+    assert len(ev) == 2
+    ev = client.get(url, params={"device_id": d["id"], "until": "2026-12-11T19:00:00+09:00"}).json()
+    assert len(ev) == 1
+    # タイムゾーン未指定は日本時間として扱う
+    ev = client.get(url, params={"device_id": d["id"], "since": "2026-12-11T00:00:00"}).json()
+    assert len(ev) == 2
+    # 端末フィルタとの併用
+    ev = client.get(url, params={"device_id": d["id"],
+                                 "since": "2026-12-12T00:00:00+09:00"}).json()
+    assert len(ev) == 1
+    # 不正な期間・形式
+    assert client.get(url, params={"device_id": d["id"], "since": "2026-12-12T00:00:00+09:00",
+                                   "until": "2026-12-11T00:00:00+09:00"}).status_code == 400
+    assert client.get(url, params={"device_id": d["id"], "since": "2026-12-11T00:00:00+09:00",
+                                   "until": "2026-12-11T00:00:00+09:00"}).status_code == 400
+    assert client.get(url, params={"device_id": d["id"], "since": "not-a-date"}).status_code == 422
+
+def test_presence_events_paging(client, main_mod):
+    store = main_mod.presence_store
+    d = client.post("/api/v1/devices", json={"mac": "AA:BB:CC:DD:EE:33", "name": "のじま"}).json()
+    for i in range(5):
+        store.record_event(d["mac"], "のじま", "left" if i % 2 == 0 else "returned",
+                           1_700_000_000.0 + i * 3600, None)
+    url = "/api/v1/presence/events"
+    # limit/offset でページングでき、総件数は X-Total-Count で返る
+    r = client.get(url, params={"device_id": d["id"], "limit": 2, "offset": 0})
+    assert r.headers["X-Total-Count"] == "5"
+    assert [e["at"] for e in r.json()] == sorted([e["at"] for e in r.json()], reverse=True)
+    page1 = [e["id"] for e in r.json()]
+    page2 = [e["id"] for e in client.get(url, params={"device_id": d["id"], "limit": 2, "offset": 2}).json()]
+    page3 = [e["id"] for e in client.get(url, params={"device_id": d["id"], "limit": 2, "offset": 4}).json()]
+    assert len(page1) == 2 and len(page2) == 2 and len(page3) == 1
+    assert len(set(page1 + page2 + page3)) == 5          # ページ間で重複・欠落がない
+    # 範囲外の offset は空リスト (総件数は変わらない)
+    r = client.get(url, params={"device_id": d["id"], "limit": 2, "offset": 100})
+    assert r.json() == [] and r.headers["X-Total-Count"] == "5"
+    # offset の検証 (負数・過大な値は 422。SQLite の整数範囲を超える値で500にしない)
+    assert client.get(url, params={"offset": -1}).status_code == 422
+    assert client.get(url, params={"offset": 10**30}).status_code == 422
+    # 期間フィルタでも総件数は絞り込み後の件数になる
+    # (種データは 2023-11-15 07:13〜11:13 JST の5件)
+    r = client.get(url, params={"device_id": d["id"], "limit": 2,
+                                "since": "2023-11-15T00:00:00+09:00",
+                                "until": "2023-11-16T00:00:00+09:00"})
+    assert len(r.json()) == 2 and r.headers["X-Total-Count"] == "5"
+    r = client.get(url, params={"device_id": d["id"],
+                                "since": "2023-11-16T00:00:00+09:00"})
+    assert r.json() == [] and r.headers["X-Total-Count"] == "0"
+    # 極端な日付でもエラーにならない
+    assert client.get(url, params={"since": "0001-01-01T00:00:00+09:00"}).status_code == 200
+
+def test_device_owner_flag(client):
+    d = client.post("/api/v1/devices", json={"mac": "AA:BB:CC:DD:EE:51", "name": "オーナー",
+                                             "is_owner": True}).json()
+    assert d["is_owner"] is True
+    d2 = client.post("/api/v1/devices", json={"mac": "AA:BB:CC:DD:EE:52", "name": "家族"}).json()
+    assert d2["is_owner"] is False          # 既定は非オーナー
+    # PUT は表現全体の置き換え: is_owner 省略で false になる
+    r = client.put(f"/api/v1/devices/{d['id']}", json={"name": "オーナー改名"})
+    assert r.json()["is_owner"] is False
+    r = client.put(f"/api/v1/devices/{d['id']}", json={"name": "オーナー改名", "is_owner": True})
+    assert r.json()["is_owner"] is True
+    # health にオーナーゲート状態が含まれる
+    gate = client.get("/health").json()["schedule"]["owner_gate"]
+    assert gate["owners"] >= 1
+    assert gate["presence_enabled"] is False and gate["will_run"] is True
 
 def test_pick_random_speaker_prefers_normal_style(main_mod):
     import random as _random
@@ -336,3 +452,18 @@ def test_announce_empty_generated_text_fails_cleanly(client, main_mod, monkeypat
     body = create_and_wait(client, {"prompt": "テスト", "speaker_id": 3, "speed_scale": 1.0, "use_search": False})
     assert body["state"] == "failed" and body["error"]["status"] == 502
     assert list(main_mod.AUDIO_TMP_DIR.glob("*.wav")) == []
+
+
+def test_daily_absence_endpoint(client, main_mod):
+    from datetime import datetime, timedelta, timezone
+    jst = timezone(timedelta(hours=9))
+    d = main_mod.presence_store.add_device("aa:bb:cc:dd:ee:77", "のじま")
+    t = datetime(2026, 12, 15, 19, 0, tzinfo=jst).timestamp()
+    main_mod.presence_store.record_event(d["mac"], "のじま", "returned", t, 8 * 3600.0)
+    r = client.get("/api/v1/presence/absence/daily", params={"device_id": d["id"]})
+    assert r.status_code == 200
+    assert r.json() == [{"date": "2026-12-15", "absence_sec": 28800.0, "count": 1}]
+    assert client.get("/api/v1/presence/absence/daily",
+                      params={"device_id": 99999}).status_code == 404
+    assert client.get("/api/v1/presence/absence/daily",
+                      params={"since": "2026-12-16", "until": "2026-12-15"}).status_code == 400

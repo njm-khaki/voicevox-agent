@@ -28,9 +28,9 @@
   <rect x="490" y="45" width="440" height="218" rx="8" fill="#ffffff" stroke="#2b6cb0" stroke-width="1.8"/>
   <text x="710" y="71" font-size="14" font-weight="bold" text-anchor="middle" fill="#1a202c">APIコンテナ（FastAPI :8000 / hostネットワーク）</text>
   <text x="710" y="92" font-size="11.5" text-anchor="middle" fill="#4a5568">POST /announcements（202受理）、状態取得、デバイスAPI、/health、/docs</text>
-  <text x="710" y="110" font-size="11.5" text-anchor="middle" fill="#4a5568">3層プロンプト（話し方 / 読み上げ規則 / 依頼）</text>
+  <text x="710" y="110" font-size="11.5" text-anchor="middle" fill="#4a5568">3層プロンプト（話し方 / 読み上げ規則 / 依頼）＋直接読み上げ</text>
   <text x="710" y="128" font-size="11.5" text-anchor="middle" fill="#4a5568">実行キュー（無制限・FIFO）+ 状態マシン + ワーカー</text>
-  <text x="710" y="146" font-size="11.5" text-anchor="middle" fill="#4a5568">定期タスク: 毎朝7:00 目覚まし+ニュース（話者は毎回ランダム）</text>
+  <text x="710" y="146" font-size="11.5" text-anchor="middle" fill="#4a5568">定期タスク: 毎朝7:00 目覚まし+ニュース（全オーナー外出時はOFF）</text>
   <text x="710" y="164" font-size="11.5" text-anchor="middle" fill="#4a5568">入退室監視: arp-scan（20秒間隔／不在180秒で退出／2回連続検出で入室）</text>
   <text x="710" y="182" font-size="11.5" text-anchor="middle" fill="#4a5568">paplay で再生し、CLEANING で WAV を必ず削除</text>
   <text x="710" y="208" font-size="11.5" text-anchor="middle" fill="#2b6cb0">.env の GEMINI_API_KEY で認証</text>
@@ -46,7 +46,7 @@
   <rect x="490" y="420" width="440" height="85" rx="8" fill="#f7fafc" stroke="#a0aec0"/>
   <text x="710" y="447" font-size="13.5" font-weight="bold" text-anchor="middle" fill="#1a202c">永続化データ（Docker volume: voicevox-agent-data）</text>
   <text x="710" y="468" font-size="11.5" text-anchor="middle" fill="#4a5568">SQLite: /data/presence.db</text>
-  <text x="710" y="486" font-size="11.5" text-anchor="middle" fill="#4a5568">登録デバイス（MAC・氏名）／在席状態・退出時刻／入退室履歴</text>
+  <text x="710" y="486" font-size="11.5" text-anchor="middle" fill="#4a5568">登録デバイス（MAC・氏名・オーナー区分）／在席状態・退出時刻／入退室履歴</text>
 
   <!-- PulseAudio -->
   <rect x="240" y="300" width="210" height="85" rx="8" fill="#f7fafc" stroke="#a0aec0"/>

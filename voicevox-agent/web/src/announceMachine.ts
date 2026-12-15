@@ -101,6 +101,11 @@ const SERVER_STATE_LABELS: Record<string, string> = {
   playing: "再生しています",
   cleaning: "後片付けをしています",
 };
+// 直接読み上げモードは生成を介さないため、generating 状態の表示だけ言い換える
+const DIRECT_STATE_LABELS: Record<string, string> = {
+  ...SERVER_STATE_LABELS,
+  generating: "読み上げを準備しています",
+};
 
 export type AnnounceStatusView = { message: string; tone: "busy" | "done" | "error" };
 
@@ -108,6 +113,7 @@ export type AnnounceStatusView = { message: string; tone: "busy" | "done" | "err
 export function announceStatusView(
   value: AnnounceStateValue,
   context: AnnounceContext,
+  mode: "generate" | "direct" = "generate",
 ): AnnounceStatusView | null {
   switch (value) {
     case "idle":
@@ -116,7 +122,7 @@ export function announceStatusView(
       return { message: "受け付けています…", tone: "busy" };
     case "polling":
       return {
-        message: `${SERVER_STATE_LABELS[context.serverState] ?? context.serverState}…`,
+        message: `${(mode === "direct" ? DIRECT_STATE_LABELS : SERVER_STATE_LABELS)[context.serverState] ?? context.serverState}…`,
         tone: "busy",
       };
     case "completed":
