@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { eventKindLabel, formatEventTime, describeEvent, periodQuery, totalPages, PAGE_SIZE, type PresenceEvent } from "../src/history";
-import { chartRange, fillDailySeries, formatAbsenceHours, formatClock, bandLabel, collectDevices, DEVICE_COLORS, deviceDurationSec } from "../src/charts";
+import { chartRange, fillDailySeries, formatAbsenceHours, formatClock, bandLabel, collectDevices, DEVICE_COLORS, deviceDurationSec, truncateTooltipLabel } from "../src/charts";
 
 const base: PresenceEvent = {
   id: 1, device_id: 1, mac: "aa:bb:cc:dd:ee:ff", name: "のじま",
@@ -131,6 +131,20 @@ describe("absence chart helpers", () => {
       { mac: "aa:bb:cc:dd:ee:02", name: "タブレット", color: DEVICE_COLORS[1] },
     ]);
     expect(collectDevices([])).toEqual([]);
+    // フィルタで系列から端末が減っても、登録済み全体での位置で色が決まるため変わらない
+    const universe = ["aa:bb:cc:dd:ee:01", "aa:bb:cc:dd:ee:02"];
+    expect(collectDevices([series[0]], universe)).toEqual([
+      { mac: "aa:bb:cc:dd:ee:02", name: "タブレット", color: DEVICE_COLORS[1] },
+    ]);
+  });
+
+  it("ツールチップのラベルは描画幅に収まるよう切り詰める", () => {
+    expect(truncateTooltipLabel("12/15 スマホ 8.5時間", 656)).toBe("12/15 スマホ 8.5時間");
+    const long = "12/15 " + "あ".repeat(100) + " 8.5時間";
+    const cut = truncateTooltipLabel(long, 656);
+    expect(cut.endsWith("…")).toBe(true);
+    const width = [...cut].reduce((w, c) => w + (c.charCodeAt(0) > 0x2000 ? 13 : 7.5), 20);
+    expect(width).toBeLessThanOrEqual(656);
   });
 
   it("端末ごとの外出時間", () => {

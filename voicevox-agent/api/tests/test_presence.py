@@ -578,3 +578,15 @@ def test_daily_absence_total_keeps_second_precision(tmp_path):
     store.record_event("aa:bb:cc:dd:ee:01", "x", "returned", ret.timestamp(), 3661.0)
     row = store.daily_absence()[0]
     assert row["absence_sec"] == 3661.0
+
+
+def test_daily_absence_device_intervals_keep_second_precision(tmp_path):
+    # 端末別 intervals を0.1分単位に丸めると、3秒の外出が0秒になってしまう
+    from datetime import datetime, timedelta, timezone
+    jst = timezone(timedelta(hours=9))
+    store = PresenceStore(tmp_path / "devprec.db")
+    ret = datetime(2026, 12, 15, 12, 0, 3, tzinfo=jst)
+    store.record_event("aa:bb:cc:dd:ee:01", "x", "returned", ret.timestamp(), 3.0)
+    row = store.daily_absence()[0]
+    (a, b), = row["devices"][0]["intervals"]
+    assert abs((b - a) * 60 - 3.0) < 0.01

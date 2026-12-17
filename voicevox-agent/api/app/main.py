@@ -76,7 +76,7 @@ async def lifespan(app: FastAPI):
         app.state.presence.cancel()
     await runtime.http.aclose()
 
-app = FastAPI(title="VOICEVOX Agent API", version="2.18.0", lifespan=lifespan,
+app = FastAPI(title="VOICEVOX Agent API", version="2.18.1", lifespan=lifespan,
               description="プロンプトから文章を生成し、VOICEVOXで合成してサーバーのスピーカーで再生するAPI")
 # CORSは同一オリジン配信 (nginx中継) では不要。Vite開発サーバー等、必要な送信元だけを .env で許可する
 app.add_middleware(CORSMiddleware, allow_origins=settings.cors_origins, allow_methods=["*"], allow_headers=["*"],

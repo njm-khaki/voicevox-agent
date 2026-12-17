@@ -228,7 +228,10 @@ class PresenceStore:
         # 合計は秒のまま求め、表示用の intervals だけ分に換算して小数1桁に丸める。
         # devices は端末ごとの時間帯で、グラフの色分けと凡例に使う
         def minutes(intervals: list[list[float]]) -> list[list[float]]:
-            return [[round(a / 60, 1), round(b / 60, 1)] for a, b in intervals]
+            # 端末別時間はフロントエンドで秒に換算されるため、表示用の丸めはしない
+            # (0.1分単位だと最大6秒ずれ、短い外出が0秒になる)。浮動小数点の
+            # ノイズだけ小数4桁で落とす (誤差は最大0.003秒)
+            return [[round(a / 60, 4), round(b / 60, 4)] for a, b in intervals]
         return [{"date": day,
                  "absence_sec": sum(b - a for a, b in merge(bands.get(day, []))),
                  "count": counts.get(day, 0),

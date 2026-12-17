@@ -9,7 +9,7 @@ export type PresenceEvent = {
   id: number; device_id: number | null; mac: string; name: string;
   kind: string; at: string; absence_sec: number | null; absence_text: string | null;
 };
-type Device = { id: number; name: string };
+type Device = { id: number; mac: string; name: string };
 
 export function eventKindLabel(kind: string): string {
   return kind === "returned" ? "入室" : kind === "left" ? "退出" : kind;
@@ -135,7 +135,7 @@ export function PresenceHistory() {
   useEffect(() => {
     (async () => {
       const { data } = await api.GET("/api/v1/devices");
-      if (data) setDevices((data as Device[]).map(d => ({ id: d.id, name: d.name })));
+      if (data) setDevices((data as Device[]).map(d => ({ id: d.id, mac: d.mac, name: d.name })));
     })();
     load("", "", "", 0);
   }, []);
@@ -192,7 +192,7 @@ export function PresenceHistory() {
         {daily === null
           ? <p className="empty">読み込み中…</p>
           : daily.some(d => d.absence_sec > 0)
-            ? <AbsenceChart series={daily} />
+            ? <AbsenceChart series={daily} deviceMacs={devices.map(d => d.mac)} />
             : <p className="empty">この期間の外出記録はありません。</p>}
       </div>
       {daily !== null && daily.some(d => d.absence_sec > 0) && (
@@ -201,7 +201,7 @@ export function PresenceHistory() {
             <strong>外出時間帯</strong>
             <span className="chart-caption">縦軸は時刻、着色部分が外出していた時間帯です</span>
           </div>
-          <AbsenceTimeline series={daily} />
+          <AbsenceTimeline series={daily} deviceMacs={devices.map(d => d.mac)} />
         </div>
       )}
       {total > 0 && pager}

@@ -65,7 +65,7 @@ export function deviceDurationSec(dev: DailyAbsenceDevice): number {
   return dev.intervals.reduce((sum, [a, b]) => sum + (b - a) * 60, 0);
 }
 
-export function AbsenceChart({ series }: { series: DailyAbsence[] }) {
+export function AbsenceChart({ series, deviceMacs = [] }: { series: DailyAbsence[]; deviceMacs?: string[] }) {
   const [hover, setHover] = useState<number | null>(null);
   const hitRefs = useRef<(SVGRectElement | null)[]>([]);
   // フィルタ変更で系列が変わったら、古い位置のツールチップを残さない
@@ -73,7 +73,7 @@ export function AbsenceChart({ series }: { series: DailyAbsence[] }) {
   const focusIndex = hover ?? series.length - 1;
   const W = 720, H = 260, padL = 52, padR = 12, padT = 26, padB = 32;
   const plotW = W - padL - padR, plotH = H - padT - padB;
-  const { legend, colorOf, laneOf, lanes } = deviceLayout(series);
+  const { legend, colorOf, laneOf, lanes } = deviceLayout(series, deviceMacs);
   const maxSec = Math.max(0, ...series.flatMap(d =>
     d.devices && d.devices.length > 0 ? d.devices.map(deviceDurationSec) : [d.absence_sec]));
   const maxHours = Math.max(1, Math.ceil(maxSec / 3600));
@@ -145,7 +145,7 @@ export function AbsenceChart({ series }: { series: DailyAbsence[] }) {
       {hover !== null && series[hover] && (() => {
         const d = series[hover];
         const [, m, day] = d.date.split("-").map(Number);
-        const label = `${m}/${day} ${dayLabel(d, 2)}`;
+        const label = truncateTooltipLabel(`${m}/${day} ${dayLabel(d, 2)}`, W - padL - padR);
         // 全角13px・半角7.5px換算でツールチップ幅を見積もる
         const boxW = [...label].reduce((w, c) => w + (c.charCodeAt(0) > 0x2000 ? 13 : 7.5), 20);
         const cx = padL + hover * slot + slot / 2;
@@ -174,22 +174,45 @@ export function bandLabel(intervals: [number, number][] | undefined, max?: numbe
   return list.length > shown.length ? `${text} ほか${list.length - shown.length}件` : text;
 }
 
+/** ツールチップのラベルを描画幅に収まるよう切り詰める (長い端末名対策)。
+ *  全角13px・半角7.5px換算で幅を見積もり、超える場合は末尾を「…」にする。
+ *  aria-label 側は切り詰めないため、全文はスクリーンリーダーで読める。 */
+export function truncateTooltipLabel(label: string, maxWidth: number): string {
+  const charW = (c: string) => (c.charCodeAt(0) > 0x2000 ? 13 : 7.5);
+  if ([...label].reduce((w, c) => w + charW(c), 20) <= maxWidth) return label;
+  let out = "";
+  let w = 20 + 13;  // 余白 + 省略記号
+  for (const c of label) {
+    if (w + charW(c) > maxWidth) break;
+    out += c; w += charW(c);
+  }
+  return out + "…";
+}
+
 /** 端末ごとの色分けパレット (明暗どちらのテーマでも判別しやすい色)。 */
 export const DEVICE_COLORS = ["#2f9e6e", "#3b82c4", "#e08a2e", "#8b5cf6", "#d6567a", "#2aa5a0", "#b7791f", "#64748b"];
 
-/** 系列に登場する端末を MAC 順に集め、色を割り当てる (凡例と着色で共通)。 */
-export function collectDevices(series: DailyAbsence[]): { mac: string; name: string; color: string }[] {
+/** 系列に登場する端末を MAC 順に集め、色を割り当てる (凡例と着色で共通)。
+ *  色は「登録済み端末全体 (deviceMacs) の MAC 順での位置」で決めるため、
+ *  期間・端末フィルタで系列内の端末が減っても同じ端末の色は変わらない。
+ *  登録済みに無い端末 (削除済み等) は登録済みの後ろに MAC 順で並べる。 */
+export function collectDevices(series: DailyAbsence[], deviceMacs: string[] = []):
+    { mac: string; name: string; color: string }[] {
   const byMac = new Map<string, string>();
   for (const d of series) for (const dev of d.devices ?? []) byMac.set(dev.mac, dev.name);
+  const universe = [...new Set(deviceMacs)].sort((a, b) => a.localeCompare(b));
+  const extras = [...byMac.keys()].filter(mac => !universe.includes(mac))
+    .sort((a, b) => a.localeCompare(b));
+  const order = [...universe, ...extras];
   return [...byMac.entries()].sort(([a], [b]) => a.localeCompare(b))
-    .map(([mac, name], i) => ({ mac, name, color: DEVICE_COLORS[i % DEVICE_COLORS.length] }));
+    .map(([mac, name]) => ({ mac, name, color: DEVICE_COLORS[order.indexOf(mac) % DEVICE_COLORS.length] }));
 }
 
 /** 凡例・色・レーン割り当てを両グラフで共通化する。
  *  同一時間帯の重なりで色が隠れないよう日付の列を端末ごとのレーンに分けるが、
  *  端末が多すぎるとレーンが細くなりすぎるため、5台以上は重ね描きに戻す。 */
-function deviceLayout(series: DailyAbsence[]) {
-  const legend = collectDevices(series);
+function deviceLayout(series: DailyAbsence[], deviceMacs: string[] = []) {
+  const legend = collectDevices(series, deviceMacs);
   return {
     legend,
     colorOf: new Map(legend.map(d => [d.mac, d.color])),
@@ -212,7 +235,7 @@ function ChartLegend({ legend }: { legend: ReturnType<typeof collectDevices> }) 
 }
 
 /** 縦軸=時刻 (0:00が原点)、横軸=日付で、外出時間帯を端末ごとに色分けして着色するグラフ。 */
-export function AbsenceTimeline({ series }: { series: DailyAbsence[] }) {
+export function AbsenceTimeline({ series, deviceMacs = [] }: { series: DailyAbsence[]; deviceMacs?: string[] }) {
   const [hover, setHover] = useState<number | null>(null);
   const hitRefs = useRef<(SVGRectElement | null)[]>([]);
   useEffect(() => { setHover(null); }, [series]);
@@ -223,7 +246,7 @@ export function AbsenceTimeline({ series }: { series: DailyAbsence[] }) {
   const labelStep = Math.ceil(series.length / 10);
   // 0:00を原点 (左下) とし、時刻は上方向に増える
   const y = (min: number) => padT + plotH - (min / 1440) * plotH;
-  const { legend, colorOf, laneOf, lanes } = deviceLayout(series);
+  const { legend, colorOf, laneOf, lanes } = deviceLayout(series, deviceMacs);
   const dayLabel = (d: DailyAbsence, maxDevices?: number) => {
     const devs = d.devices ?? [];
     if (devs.length === 0) return bandLabel(d.intervals, 3);
@@ -287,7 +310,7 @@ export function AbsenceTimeline({ series }: { series: DailyAbsence[] }) {
       {hover !== null && series[hover] && (() => {
         const d = series[hover];
         const [, m, day] = d.date.split("-").map(Number);
-        const label = `${m}/${day} ${dayLabel(d, 2)}`;
+        const label = truncateTooltipLabel(`${m}/${day} ${dayLabel(d, 2)}`, W - padL - padR);
         const boxW = [...label].reduce((w, c) => w + (c.charCodeAt(0) > 0x2000 ? 13 : 7.5), 20);
         const cx = padL + hover * slot + slot / 2;
         const boxX = Math.min(Math.max(cx - boxW / 2, padL), W - padR - boxW);
