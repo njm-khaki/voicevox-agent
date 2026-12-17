@@ -2,7 +2,7 @@
 
 | 項目 | 内容 |
 |---|---|
-| 対象システム | VOICEVOX Agent v2.18.1 |
+| 対象システム | VOICEVOX Agent v2.18.2 |
 | 関連資料 | [基本設計書](design.md) / [API設計書](api-design.md) / [DB設計書](database-design.md) / [設計判断記録](adr.md) |
 
 ## 1. ジョブ状態マシン（`api/app/state_machine.py`）
