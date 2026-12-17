@@ -8,6 +8,10 @@
 import asyncio
 import httpx
 import pytest
+from app.config import _parse_speaker_id, settings
+from app.schemas import Speaker
+from app.services.generation import GenerationService
+from app.services.speakers import SpeakerService, pick_random_speaker
 
 ANNOUNCE = "/api/v1/announcements"
 BODY = {"prompt": "朝の天気を元気に伝えて", "speaker_id": 3, "speed_scale": 1.0}
@@ -61,15 +65,15 @@ def test_announce_success(client, main_mod):
     assert body["speaker_name"] == "ずんだもん"
     assert body["source"] == "web" and body["error"] is None
     # 後始末: ファイルが残らず、処理中一覧からも外れる (履歴には残る)
-    assert list(main_mod.AUDIO_TMP_DIR.glob("*.wav")) == []
-    assert main_mod.queue.active_count == 0
+    assert list(settings.audio_tmp_dir.glob("*.wav")) == []
+    assert client.app.state.runtime.queue.active_count == 0
     assert client.get("/health").json()["active_jobs"] == []
 
 def test_announcement_completes_without_client_polling(client, main_mod, play_cmd, monkeypatch):
     """タブを閉じたケースの回帰テスト: POST 後にクライアントが一切アクセスしなくても、
     サーバー側ワーカーが再生まで完走する (再生はクライアント接続に依存しない)。"""
     import time as _t
-    monkeypatch.setattr(main_mod, "PLAYBACK_COMMAND", play_cmd["slow"])  # 3秒かかる再生
+    monkeypatch.setattr(settings, "playback_command", play_cmd["slow"])  # 3秒かかる再生
     r = client.post(ANNOUNCE, json=BODY)
     assert r.status_code == 202
     job_id = r.json()["id"]
@@ -78,12 +82,12 @@ def test_announcement_completes_without_client_polling(client, main_mod, play_cm
     job = None
     start = _t.monotonic()
     while _t.monotonic() - start < 20:
-        job = main_mod.queue.get(job_id)
+        job = client.app.state.runtime.queue.get(job_id)
         if job is not None and job.is_terminal:
             break
         _t.sleep(0.1)
     assert job is not None and job.state.value == "completed"
-    assert list(main_mod.AUDIO_TMP_DIR.glob("*.wav")) == []
+    assert list(settings.audio_tmp_dir.glob("*.wav")) == []
 
 def test_gemini_request_shape(client):
     create_and_wait(client)
@@ -102,7 +106,7 @@ def test_gemini_max_tokens_finish_fails_instead_of_truncated_playback(client, ma
     body = create_and_wait(client, {**BODY, "prompt": "__finish_max_tokens__ 長い原稿"})
     assert body["state"] == "failed" and body["error"]["status"] == 502
     assert "トークン上限" in body["error"]["detail"]
-    assert list(main_mod.AUDIO_TMP_DIR.glob("*.wav")) == []
+    assert list(settings.audio_tmp_dir.glob("*.wav")) == []
 
 def test_gemini_safety_finish_fails_instead_of_truncated_playback(client, main_mod):
     """セーフティ停止した生成文も、途中までを読み上げない。"""
@@ -118,38 +122,38 @@ def test_thought_parts_are_excluded_from_text(client):
     assert "構成を考えます" not in body["generated_text"]
 
 def test_announce_playback_failure(client, main_mod, play_cmd, monkeypatch):
-    monkeypatch.setattr(main_mod, "PLAYBACK_COMMAND", play_cmd["ng"])
+    monkeypatch.setattr(settings, "playback_command", play_cmd["ng"])
     body = create_and_wait(client)
     assert body["state"] == "failed" and body["error"]["status"] == 502   # 失敗はリソース表現に残る
     # 失敗時もファイル削除と解放が行われる
-    assert list(main_mod.AUDIO_TMP_DIR.glob("*.wav")) == []
-    assert main_mod.queue.active_count == 0
+    assert list(settings.audio_tmp_dir.glob("*.wav")) == []
+    assert client.app.state.runtime.queue.active_count == 0
     # 状態が壊れていないこと (次は成功する)
-    monkeypatch.setattr(main_mod, "PLAYBACK_COMMAND", play_cmd["ok"])
+    monkeypatch.setattr(settings, "playback_command", play_cmd["ok"])
     assert create_and_wait(client)["state"] == "completed"
 
 def test_announce_invalid_speaker(client, main_mod):
     r = client.post(ANNOUNCE, json={**BODY, "speaker_id": 999})
     assert r.status_code == 400   # 生成APIを呼ぶ前に弾く
-    assert main_mod.queue.active_count == 0
+    assert client.app.state.runtime.queue.active_count == 0
 
 def test_announce_validation_error(client):
     r = client.post(ANNOUNCE, json={"prompt": "", "speaker_id": 3})
     assert r.status_code == 422
 
 def test_announce_timeout(client, main_mod, play_cmd, monkeypatch):
-    monkeypatch.setattr(main_mod, "PLAYBACK_COMMAND", play_cmd["slow"])  # 3秒かかる再生
-    monkeypatch.setattr(main_mod, "JOB_TIMEOUT_SEC", 1)                  # ジョブ期限1秒
+    monkeypatch.setattr(settings, "playback_command", play_cmd["slow"])  # 3秒かかる再生
+    monkeypatch.setattr(settings, "job_timeout_sec", 1)                  # ジョブ期限1秒
     body = create_and_wait(client)
     assert body["state"] == "failed" and body["error"]["status"] == 504
-    assert list(main_mod.AUDIO_TMP_DIR.glob("*.wav")) == []
-    assert main_mod.queue.active_count == 0
+    assert list(settings.audio_tmp_dir.glob("*.wav")) == []
+    assert client.app.state.runtime.queue.active_count == 0
 
 def test_announce_concurrent_queue(client, main_mod, play_cmd, monkeypatch):
     """同時3件: すべてキューに積まれ、順に処理されて全件成功する (件数制限なし)。
     再生が各3秒のため、直列処理なら合計で約9秒かかることでも順序性を確認する。"""
     import concurrent.futures, time
-    monkeypatch.setattr(main_mod, "PLAYBACK_COMMAND", play_cmd["slow"])
+    monkeypatch.setattr(settings, "playback_command", play_cmd["slow"])
     def post(_):
         r = client.post(ANNOUNCE, json=BODY)
         assert r.status_code == 202          # 受理は即座に返る
@@ -161,7 +165,7 @@ def test_announce_concurrent_queue(client, main_mod, play_cmd, monkeypatch):
     elapsed = time.monotonic() - t0
     assert states == ["completed"] * 3
     assert elapsed >= 7   # 並列再生なら約3秒で終わるはずが、キューで直列化され約9秒かかる
-    assert main_mod.queue.active_count == 0
+    assert client.app.state.runtime.queue.active_count == 0
 
 def _last_gemini():
     return httpx.get("http://127.0.0.1:50122/__last_gemini__", timeout=5, trust_env=False).json()
@@ -254,7 +258,7 @@ def test_old_announce_endpoint_removed(client):
     assert client.post("/api/v1/announce", json=BODY).status_code in (404, 405)
 
 def test_presence_events_endpoint(client, main_mod):
-    store = main_mod.presence_store
+    store = client.app.state.runtime.presence_store
     d = client.post("/api/v1/devices", json={"mac": "AA:BB:CC:DD:EE:31", "name": "のじま"}).json()
     store.record_event(d["mac"], "のじま", "left", 1000.0, None)
     store.record_event(d["mac"], "のじま", "returned", 4661.0, 3661.0)
@@ -280,7 +284,7 @@ def test_presence_events_period_filter(client, main_mod):
     jst = timezone(timedelta(hours=9))
     def epoch(y, mo, d, h=0):
         return datetime(y, mo, d, h, tzinfo=jst).timestamp()
-    store = main_mod.presence_store
+    store = client.app.state.runtime.presence_store
     d = client.post("/api/v1/devices", json={"mac": "AA:BB:CC:DD:EE:32", "name": "のじま"}).json()
     store.record_event(d["mac"], "のじま", "left", epoch(2026, 12, 10, 8), None)
     store.record_event(d["mac"], "のじま", "returned", epoch(2026, 12, 11, 19), 126000.0)
@@ -314,7 +318,7 @@ def test_presence_events_period_filter(client, main_mod):
     assert client.get(url, params={"device_id": d["id"], "since": "not-a-date"}).status_code == 422
 
 def test_presence_events_paging(client, main_mod):
-    store = main_mod.presence_store
+    store = client.app.state.runtime.presence_store
     d = client.post("/api/v1/devices", json={"mac": "AA:BB:CC:DD:EE:33", "name": "のじま"}).json()
     for i in range(5):
         store.record_event(d["mac"], "のじま", "left" if i % 2 == 0 else "returned",
@@ -363,50 +367,51 @@ def test_device_owner_flag(client):
     assert gate["owners"] >= 1
     assert gate["presence_enabled"] is False and gate["will_run"] is True
 
-def test_pick_random_speaker_prefers_normal_style(main_mod):
+def test_pick_random_speaker_prefers_normal_style():
     import random as _random
-    S = main_mod.Speaker
+    S = Speaker
     speakers = [
         S(name="ずんだもん", speaker_uuid="u1", style_id=1, style_name="あまあま"),
         S(name="ずんだもん", speaker_uuid="u1", style_id=3, style_name="ノーマル"),
         S(name="四国めたん", speaker_uuid="u2", style_id=2, style_name="ノーマル"),
     ]
     rng = _random.Random(42)
-    picks = [main_mod.pick_random_speaker(speakers, rng) for _ in range(100)]
+    picks = [pick_random_speaker(speakers, rng) for _ in range(100)]
     assert {p.style_id for p in picks} == {3, 2}        # あまあま (id=1) は候補に入らない
     assert {p.name for p in picks} == {"ずんだもん", "四国めたん"}
 
-def test_resolve_auto_speaker_pinned_or_random(monkeypatch, main_mod):
+def test_resolve_auto_speaker_pinned_or_random(monkeypatch, make_runtime):
     import asyncio as _aio
     from types import SimpleNamespace
-    async def pinned(name, style):
+    async def pinned(self, name, style):
         return SimpleNamespace(name=f"pinned:{name}")
-    async def random_pick():
+    async def random_pick(self):
         return SimpleNamespace(name="random")
-    monkeypatch.setattr(main_mod, "resolve_speaker_by_name", pinned)
-    monkeypatch.setattr(main_mod, "resolve_random_speaker", random_pick)
-    assert _aio.run(main_mod.resolve_auto_speaker("ずんだもん", "ノーマル")).name == "pinned:ずんだもん"
-    assert _aio.run(main_mod.resolve_auto_speaker("", "ノーマル")).name == "random"
+    monkeypatch.setattr(SpeakerService, "resolve_speaker_by_name", pinned)
+    monkeypatch.setattr(SpeakerService, "resolve_random_speaker", random_pick)
+    service = SpeakerService(make_runtime())
+    assert _aio.run(service.resolve_auto_speaker("ずんだもん", "ノーマル")).name == "pinned:ずんだもん"
+    assert _aio.run(service.resolve_auto_speaker("", "ノーマル")).name == "random"
 
-def test_parse_speaker_id(main_mod):
-    assert main_mod._parse_speaker_id("") is None
-    assert main_mod._parse_speaker_id(None) is None
-    assert main_mod._parse_speaker_id("3") == 3
-    assert main_mod._parse_speaker_id("abc") is None
+def test_parse_speaker_id():
+    assert _parse_speaker_id("") is None
+    assert _parse_speaker_id(None) is None
+    assert _parse_speaker_id("3") == 3
+    assert _parse_speaker_id("abc") is None
 
 def test_announce_without_speaker_id_uses_random(client, main_mod, monkeypatch):
-    async def fake_random():
-        return main_mod.Speaker(name="四国めたん", speaker_uuid="u2", style_id=2, style_name="ノーマル")
-    monkeypatch.setattr(main_mod, "resolve_random_speaker", fake_random)
+    async def fake_random(self):
+        return Speaker(name="四国めたん", speaker_uuid="u2", style_id=2, style_name="ノーマル")
+    monkeypatch.setattr(SpeakerService, "resolve_random_speaker", fake_random)
     body = create_and_wait(client, {"prompt": "テストなのだ", "speed_scale": 1.0, "use_search": False})
     assert body["state"] == "completed"
     assert body["speaker_id"] == 2 and body["speaker_name"] == "四国めたん"  # 解決済み ID に正規化される
 
 def test_announce_without_speaker_id_uses_env_default(client, main_mod, monkeypatch):
-    async def must_not_call():
+    async def must_not_call(self):
         raise AssertionError("DEFAULT_SPEAKER_ID があるのにランダム抽選した")
-    monkeypatch.setattr(main_mod, "resolve_random_speaker", must_not_call)
-    monkeypatch.setattr(main_mod, "DEFAULT_SPEAKER_ID", 3)
+    monkeypatch.setattr(SpeakerService, "resolve_random_speaker", must_not_call)
+    monkeypatch.setattr(settings, "default_speaker_id", 3)
     body = create_and_wait(client, {"prompt": "テストなのだ", "speed_scale": 1.0, "use_search": False})
     assert body["state"] == "completed" and body["speaker_id"] == 3
 
@@ -414,9 +419,9 @@ def test_announce_long_text_synthesized_in_chunks(client, main_mod, monkeypatch)
     # モック VOICEVOX は 150 字超の audio_query を 500 にする (実エンジンの長文失敗を模擬)。
     # 生成文が 286 字でも、文境界で分割して合成すれば完了できることを確認する。
     long_text = "今日はとても良い天気なのだ。" * 22   # 13字 × 22 = 286 字
-    async def fake_generate(req, speaker):
+    async def fake_generate(self, req, speaker):
         return long_text
-    monkeypatch.setattr(main_mod, "generate_text", fake_generate)
+    monkeypatch.setattr(GenerationService, "generate_text", fake_generate)
     httpx.post("http://127.0.0.1:50121/__reset_audio_queries__", timeout=5, trust_env=False)  # audio_query の記録は VOICEVOX 側プロセス (50121) にある
     body = create_and_wait(client, {"prompt": "長い話をして", "speaker_id": 3, "speed_scale": 1.0, "use_search": False})
     assert body["state"] == "completed"
@@ -424,14 +429,14 @@ def test_announce_long_text_synthesized_in_chunks(client, main_mod, monkeypatch)
     assert len(queries) >= 3                                  # 複数回に分けて合成した
     assert all(len(q) <= 100 for q in queries)                # 1回あたりは上限以下
     assert "".join(queries) == long_text                      # 全文が欠けずに合成された
-    assert list(main_mod.AUDIO_TMP_DIR.glob("*.wav")) == []   # 断片・連結後とも残らない
+    assert list(settings.audio_tmp_dir.glob("*.wav")) == []   # 断片・連結後とも残らない
 
 def test_announce_text_over_300_chars_not_truncated(client, main_mod, monkeypatch):
     # 旧上限 (300字) を超える生成文でも、新上限 (1000字) 以内なら切り捨てず全文を読み上げる
     long_text = "今日はとても良い天気なのだ。" * 52   # 13字 × 52 = 676 字
-    async def fake_run_gemini(system, user, use_search=True):
+    async def fake_run_gemini(self, system, user, use_search=True):
         return long_text
-    monkeypatch.setattr(main_mod, "run_gemini", fake_run_gemini)
+    monkeypatch.setattr(GenerationService, "run_gemini", fake_run_gemini)
     httpx.post("http://127.0.0.1:50121/__reset_audio_queries__", timeout=5, trust_env=False)
     body = create_and_wait(client, {"prompt": "長い話をして", "speaker_id": 3, "speed_scale": 1.0, "use_search": False})
     assert body["state"] == "completed"
@@ -446,23 +451,23 @@ def test_mock_engine_rejects_single_long_query():
     assert r.status_code == 500
 
 def test_announce_empty_generated_text_fails_cleanly(client, main_mod, monkeypatch):
-    async def empty_generate(req, speaker):
+    async def empty_generate(self, req, speaker):
         return ""
-    monkeypatch.setattr(main_mod, "generate_text", empty_generate)
+    monkeypatch.setattr(GenerationService, "generate_text", empty_generate)
     body = create_and_wait(client, {"prompt": "テスト", "speaker_id": 3, "speed_scale": 1.0, "use_search": False})
     assert body["state"] == "failed" and body["error"]["status"] == 502
-    assert list(main_mod.AUDIO_TMP_DIR.glob("*.wav")) == []
+    assert list(settings.audio_tmp_dir.glob("*.wav")) == []
 
 
 def test_daily_absence_endpoint(client, main_mod):
     from datetime import datetime, timedelta, timezone
     jst = timezone(timedelta(hours=9))
-    d = main_mod.presence_store.add_device("aa:bb:cc:dd:ee:77", "のじま")
+    d = client.app.state.runtime.presence_store.add_device("aa:bb:cc:dd:ee:77", "のじま")
     t = datetime(2026, 12, 15, 19, 0, tzinfo=jst).timestamp()
-    main_mod.presence_store.record_event(d["mac"], "のじま", "returned", t, 8 * 3600.0)
+    client.app.state.runtime.presence_store.record_event(d["mac"], "のじま", "returned", t, 8 * 3600.0)
     r = client.get("/api/v1/presence/absence/daily", params={"device_id": d["id"]})
     assert r.status_code == 200
-    assert r.json() == [{"date": "2026-12-15", "absence_sec": 28800.0, "count": 1}]
+    assert r.json() == [{"date": "2026-12-15", "absence_sec": 28800.0, "count": 1, "intervals": [[660.0, 1140.0]], "devices": [{"mac": "aa:bb:cc:dd:ee:77", "name": "のじま", "intervals": [[660.0, 1140.0]]}]}]
     assert client.get("/api/v1/presence/absence/daily",
                       params={"device_id": 99999}).status_code == 404
     assert client.get("/api/v1/presence/absence/daily",

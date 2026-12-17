@@ -1,0 +1,11 @@
+url: ${BASE_URL}
+name: 入退室履歴とグラフが表示される
+---
+- launchApp
+- tapOn: "入退室履歴"
+- assertVisible: "日別外出時間"
+# 外出時間帯グラフは棒グラフの下にあり、初期表示ではビューポート外のためスクロールする
+- scroll
+- scroll
+- scroll
+- assertVisible: "外出時間帯"

@@ -1,6 +1,6 @@
 """pytest 共通設定。
 
-- app.main は import 時に環境変数を読むため、import 前にテスト用値を設定する
+- app.config は import 時に環境変数を読むため、import 前にテスト用値を設定する
 - モックサーバー (VOICEVOX/Gemini) をセッションスコープで起動する
 - 再生コマンドは tmp のダミースクリプトに差し替える (実スピーカーは鳴らさない)
 """
@@ -64,7 +64,8 @@ def play_cmd(tmp_path):
 def client(play_cmd, monkeypatch):
     from fastapi.testclient import TestClient
     from app import main
-    monkeypatch.setattr(main, "PLAYBACK_COMMAND", play_cmd["ok"])
+    from app.config import settings
+    monkeypatch.setattr(settings, "playback_command", play_cmd["ok"])
     with TestClient(main.app) as c:
         yield c
 
@@ -72,3 +73,22 @@ def client(play_cmd, monkeypatch):
 def main_mod():
     from app import main
     return main
+
+@pytest.fixture()
+def make_runtime(tmp_path):
+    """サービス単体テスト用に、依存を差し替えた Runtime を組み立てるファクトリ。"""
+    def make(settings=None, queue=None, presence_store=None, presence_tracker=None):
+        from app.config import Settings
+        from app.runtime import Runtime
+        from app.services.presence import PresenceStore, PresenceTracker
+        from app.state_machine import AnnounceQueue
+        return Runtime(
+            settings=settings if settings is not None else Settings(),
+            http=None,  # サービス単体テストでは外部接続を使わない
+            queue=queue if queue is not None else AnnounceQueue(),
+            presence_store=(presence_store if presence_store is not None
+                            else PresenceStore(tmp_path / "runtime.db")),
+            presence_tracker=(presence_tracker if presence_tracker is not None
+                              else PresenceTracker()),
+        )
+    return make

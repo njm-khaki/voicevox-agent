@@ -30,16 +30,21 @@ Docker Compose で3つのコンテナを動かします。
 voicevox-agent/
 ├── api/
 │   ├── app/
-│   │   ├── main.py          # API本体（エンドポイント、Gemini呼び出し、合成・再生、プロンプト設計）
+│   │   ├── main.py          # FastAPI生成・lifespan・ルーター登録のみ
+│   │   ├── config.py        # 環境変数からの設定読み込み (Settings)
+│   │   ├── runtime.py       # 実行時依存の束 (Runtime)。lifespanで生成し各所へ渡す
+│   │   ├── schemas.py       # APIのリクエスト/レスポンスモデル
+│   │   ├── prompts.py       # 話し方プロファイル・読み上げルール・定型文
 │   │   ├── state_machine.py # ジョブ状態マシンと実行キュー
-│   │   ├── scheduler.py     # 毎朝の定期アナウンス（オーナーゲート含む）
-│   │   └── presence.py      # 入退室監視（ARPスキャン、在席トラッカー、SQLite）
+│   │   ├── services/        # 生成・合成・再生・話者解決・ワーカー・スケジューラ・入退室監視（presence/ パッケージ）
+│   │   └── routes/          # HTTPエンドポイント (announcements / devices)
 │   └── tests/               # pytest（モックサーバー含む）
 ├── web/
 │   ├── src/
 │   │   ├── main.tsx         # 読み上げ画面
 │   │   ├── devices.tsx      # 端末登録画面
-│   │   ├── history.tsx      # 入退室履歴画面（日別外出時間グラフ含む）
+│   │   ├── history.tsx      # 入退室履歴画面
+│   │   ├── charts.tsx       # 日別外出時間・外出時間帯グラフ（色分け・凡例・レーン分割）
 │   │   ├── announceMachine.ts / loadMachine.ts / stateMachine.ts  # XState の状態管理
 │   │   └── api/             # OpenAPI から生成した型とクライアント
 │   └── tests/               # vitest
@@ -51,7 +56,7 @@ voicevox-agent/
 
 ## 4. 開発環境のセットアップ
 
-必要なものは Node.js 24 系と Python 3.12 系です。実機（スピーカー・実LAN・実APIキー）がなくても、モックで全機能を検証できます。
+必要なものは Node.js 24 系と Python 3.12〜3.14 です（本番コンテナは 3.12、ホストのテストは 3.14 でも可）。実機（スピーカー・実LAN・実APIキー）がなくても、モックで全機能を検証できます。
 
 ```bash
 # バックエンドテスト（専用venvを作って pytest + mypy）
@@ -91,8 +96,9 @@ cd web && npm run generate:api   # src/api/schema.d.ts が再生成される
 
 - **ジョブのライフサイクル**は `state_machine.py` が正本です。pending → generating → synthesizing → playing → cleaning → completed / failed と遷移し、不正な遷移は例外で即座に失敗します。音声ファイルの削除は cleaning 状態で保証されます
 - **読み上げの入口**は `POST /api/v1/announcements`（202受理＋ポーリング）。`prompt`（AI生成）と `text`（直接読み上げ）は排他で、`mode` フィールドで区別します。入退室の定型文も同じリソースを通ります（`source` で投入元を区別）
-- **プロンプト設計**は3層（話し方／読み上げ規則／依頼内容）で、`main.py` の `CHARACTER_PROFILES` にキャラクター別の口調を定義しています
-- **入退室監視**は `presence.py` の在席トラッカー（純ロジック）＋ARPスキャン。不在180秒で退出確定、2回連続検出で入室確定というデバウンスがあります
+- **プロンプト設計**は3層（話し方／読み上げ規則／依頼内容）で、`prompts.py` の `CHARACTER_PROFILES` にキャラクター別の口調を定義しています
+- **入退室監視**は `services/presence/` パッケージ（tracker=在席判定の純ロジック、scan=ARPスキャン、store=SQLite永続化・集計、monitor=監視ループ）。不在180秒で退出確定、2回連続検出で入室確定というデバウンスがあります
+- **APIの依存関係**は routes → services → 外部（Gemini / VOICEVOX / 再生コマンド / ARP）の一方向です。設定・HTTPクライアント・キュー・永続化は lifespan で `Runtime` に束ねてサービスへ渡し、モジュールグローバルに状態を持ちません。設定値は `config.py` の `Settings` 経由で参照します
 - **Webの状態管理**は XState v5 です。XState が黙って無視する不正遷移は `sendChecked` が例外に変換します。フォーム入力値そのものは状態マシンの対象外です
 
 設計判断の経緯は [ADR](adr.md) に集約されています。特に ADR-014（分割合成）、ADR-019（途中終了の失敗扱い）、ADR-022（XState採用）、ADR-023（直接読み上げ）、ADR-024（オーナーゲート）は現在の挙動を理解するうえで重要です。

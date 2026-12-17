@@ -53,7 +53,7 @@
 <text x="90" y="1334" font-size="23" fill="#3d4a42">入室・退出の記録を新しい順に表示します。入室時は外出時間も分かります。</text>
 <text x="90" y="1378" font-size="23" fill="#3d4a42">端末や期間（開始日・終了日）で絞り込めます。</text>
 <text x="90" y="1422" font-size="23" fill="#3d4a42">記録が多いときは「前へ／次へ」で50件ごとにページをめくれます。</text>
-<text x="90" y="1460" font-size="22" fill="#718078">日別外出時間の棒グラフも表示されます（帰宅した日に計上）。</text>
+<text x="90" y="1460" font-size="22" fill="#718078">日別外出時間の棒グラフと時間帯グラフも表示されます。</text>
 <rect x="56" y="1506" width="1128" height="316" rx="16" fill="#ffffff" stroke="#dde5df" stroke-width="1.5"/>
 <rect x="56" y="1506" width="10" height="316" rx="5" fill="#b7791f"/>
 <text x="90" y="1558" font-size="30" font-weight="bold" fill="#1a202c">こんなときは</text>

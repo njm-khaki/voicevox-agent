@@ -2,9 +2,10 @@
 import sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from app.presence import (PresenceStore, PresenceTracker, _icmp_checksum,
-                          build_arp_request, format_absence, normalize_mac,
-                          parse_arp_frame)
+from app.prompts import format_absence
+from app.services.presence import PresenceMonitor, PresenceStore, PresenceTracker, normalize_mac
+from app.services.presence.scan import _icmp_checksum, build_arp_request, parse_arp_frame
+from app.services.speakers import SpeakerService
 
 def test_normalize_mac():
     assert normalize_mac("AA:BB:CC:DD:EE:FF") == "aa:bb:cc:dd:ee:ff"
@@ -119,10 +120,10 @@ def test_store_duplicate_raises_value_error(tmp_path):
 
 # ---------- 監視ループ統合 (セルフレビュー修正の回帰テストを含む) ----------
 
-def _run_loop_until(main_mod, cond, timeout_s=3.0):
+def _run_loop_until(monitor, cond, timeout_s=3.0):
     import asyncio as _aio, time as _t
     async def run():
-        task = _aio.create_task(main_mod.presence_monitor_loop())
+        task = _aio.create_task(monitor.run())
         try:
             start = _t.monotonic()
             while _t.monotonic() - start < timeout_s:
@@ -133,7 +134,7 @@ def _run_loop_until(main_mod, cond, timeout_s=3.0):
             task.cancel()
     _aio.run(run())
 
-def test_monitor_loop_detects_left_and_returned(monkeypatch, tmp_path, main_mod):
+def test_monitor_loop_detects_left_and_returned(monkeypatch, tmp_path, make_runtime):
     store = PresenceStore(tmp_path / "loop.db")
     store.add_device("aa:bb:cc:dd:ee:10", "タロウ")
     tracker = PresenceTracker(leave_aging_sec=0.025, return_confirm_scans=1)
@@ -146,35 +147,38 @@ def test_monitor_loop_detects_left_and_returned(monkeypatch, tmp_path, main_mod)
     announced = []
     async def fake_announce(name, kind, absence):
         announced.append((name, kind, absence))
-    monkeypatch.setattr(main_mod, "presence_store", store)
-    monkeypatch.setattr(main_mod, "presence_tracker", tracker)
-    monkeypatch.setattr(main_mod, "scan_present_macs", fake_scan)
-    monkeypatch.setattr(main_mod, "_announce_presence", fake_announce)
-    monkeypatch.setattr(main_mod, "PRESENCE_SCAN_INTERVAL_SEC", 0.02)
-    _run_loop_until(main_mod, lambda: len(announced) >= 2)
+    from app.config import Settings
+    from app.services.presence import monitor as presence_mod
+    monkeypatch.setattr(presence_mod, "scan_present_macs", fake_scan)
+    monitor = PresenceMonitor(make_runtime(
+        settings=Settings(presence_scan_interval_sec=0.02),
+        presence_store=store, presence_tracker=tracker))
+    monitor.announce_presence = fake_announce
+    _run_loop_until(monitor, lambda: len(announced) >= 2)
     assert [k for _, k, _ in announced] == ["left", "returned"]
     assert announced[0][0] == "タロウ"
     assert announced[1][2] is not None and announced[1][2] >= 0   # 外出時間が算出される
     assert store.list_devices()[0]["present"] == 1                # 最終状態が永続化される (SQLiteは 0/1)
 
-def test_monitor_loop_persists_absent_baseline(monkeypatch, tmp_path, main_mod):
+def test_monitor_loop_persists_absent_baseline(monkeypatch, tmp_path, make_runtime):
     # 初回観測が「不在」のデバイスも状態を永続化する (再起動で外出時間の起点が消えない)
     store = PresenceStore(tmp_path / "base.db")
     store.add_device("aa:bb:cc:dd:ee:11", "ジロウ")
-    monkeypatch.setattr(main_mod, "presence_store", store)
-    monkeypatch.setattr(main_mod, "presence_tracker", PresenceTracker())
-    monkeypatch.setattr(main_mod, "scan_present_macs", lambda subnet=None: set())
-    monkeypatch.setattr(main_mod, "PRESENCE_SCAN_INTERVAL_SEC", 0.02)
-    _run_loop_until(main_mod, lambda: store.get_state("aa:bb:cc:dd:ee:11") is not None)
+    from app.config import Settings
+    from app.services.presence import monitor as presence_mod
+    monkeypatch.setattr(presence_mod, "scan_present_macs", lambda subnet=None: set())
+    monitor = PresenceMonitor(make_runtime(
+        settings=Settings(presence_scan_interval_sec=0.02), presence_store=store))
+    _run_loop_until(monitor, lambda: store.get_state("aa:bb:cc:dd:ee:11") is not None)
     st = store.get_state("aa:bb:cc:dd:ee:11")
     assert st is not None and not st["present"] and st["left_at"] is not None
 
-def test_announce_presence_retries_then_enqueues(monkeypatch, main_mod):
+def test_announce_presence_retries_then_enqueues(monkeypatch, make_runtime):
     import asyncio as _aio
     from types import SimpleNamespace
     calls = {"n": 0}
     submitted = []
-    async def flaky(name, style):
+    async def flaky(self, name, style):
         calls["n"] += 1
         if calls["n"] < 3:
             raise RuntimeError("down")
@@ -185,33 +189,33 @@ def test_announce_presence_retries_then_enqueues(monkeypatch, main_mod):
             return 0
     async def no_sleep(sec):
         pass
-    monkeypatch.setattr(main_mod, "resolve_auto_speaker", flaky)
-    monkeypatch.setattr(main_mod, "queue", FakeQueue())
+    monkeypatch.setattr(SpeakerService, "resolve_auto_speaker", flaky)
+    monitor = PresenceMonitor(make_runtime(queue=FakeQueue()))
     monkeypatch.setattr(_aio, "sleep", no_sleep)
-    _aio.run(main_mod._announce_presence("タロウ", "left", None))
+    _aio.run(monitor.announce_presence("タロウ", "left", None))
     assert calls["n"] == 3 and len(submitted) == 1
     assert submitted[0].preset_text == "タロウさん、いってらっしゃいなのだ"
 
-def test_announce_presence_returned_text_includes_duration(monkeypatch, main_mod):
+def test_announce_presence_returned_text_includes_duration(monkeypatch, make_runtime):
     import asyncio as _aio
     from types import SimpleNamespace
     submitted = []
-    async def ok_resolve(name, style):
+    async def ok_resolve(self, name, style):
         return SimpleNamespace(style_id=3, name="ずんだもん", style_name="ノーマル")
     class FakeQueue:
         def submit(self, job):
             submitted.append(job)
             return 0
-    monkeypatch.setattr(main_mod, "resolve_auto_speaker", ok_resolve)
-    monkeypatch.setattr(main_mod, "queue", FakeQueue())
-    _aio.run(main_mod._announce_presence("タロウ", "returned", 3661))
+    monkeypatch.setattr(SpeakerService, "resolve_auto_speaker", ok_resolve)
+    monitor = PresenceMonitor(make_runtime(queue=FakeQueue()))
+    _aio.run(monitor.announce_presence("タロウ", "returned", 3661))
     assert submitted[0].preset_text == "タロウさん、おかえりなのだ。外出時間は1時間1分だったのだ"
 
-def test_announce_presence_gives_up_without_raising(monkeypatch, main_mod):
+def test_announce_presence_gives_up_without_raising(monkeypatch, make_runtime):
     import asyncio as _aio
     calls = {"n": 0}
     submitted = []
-    async def always_fail(name, style):
+    async def always_fail(self, name, style):
         calls["n"] += 1
         raise RuntimeError("down")
     class FakeQueue:
@@ -220,25 +224,25 @@ def test_announce_presence_gives_up_without_raising(monkeypatch, main_mod):
             return 0
     async def no_sleep(sec):
         pass
-    monkeypatch.setattr(main_mod, "resolve_auto_speaker", always_fail)
-    monkeypatch.setattr(main_mod, "queue", FakeQueue())
+    monkeypatch.setattr(SpeakerService, "resolve_auto_speaker", always_fail)
+    monitor = PresenceMonitor(make_runtime(queue=FakeQueue()))
     monkeypatch.setattr(_aio, "sleep", no_sleep)
-    _aio.run(main_mod._announce_presence("タロウ", "left", None))   # 例外で落ちないこと
+    _aio.run(monitor.announce_presence("タロウ", "left", None))   # 例外で落ちないこと
     assert calls["n"] == 3 and submitted == []
 
-def test_delete_device_forgets_tracker(client, main_mod):
+def test_delete_device_forgets_tracker(client):
     mac = "aa:bb:cc:dd:ee:12"
     r = client.post("/api/v1/devices", json={"mac": mac, "name": "サブロウ"})
     assert r.status_code == 201
-    main_mod.presence_tracker.observe(mac, True, 1000.0)
-    assert main_mod.presence_tracker.is_known(mac)
+    client.app.state.runtime.presence_tracker.observe(mac, True, 1000.0)
+    assert client.app.state.runtime.presence_tracker.is_known(mac)
     r = client.delete(f"/api/v1/devices/{r.json()['id']}")
     assert r.status_code == 204
-    assert not main_mod.presence_tracker.is_known(mac)   # 再登録時に古い状態を持ち越さない
+    assert not client.app.state.runtime.presence_tracker.is_known(mac)   # 再登録時に古い状態を持ち越さない
 
 def test_arp_scan_sends_via_sendto_and_collects_reply(monkeypatch):
     import socket as _socket, struct
-    from app import presence
+    from app.services.presence import scan as presence
     eth = bytes.fromhex("aaaaaaaaaaaa") + bytes.fromhex("bbbbbbbbbbbb") + struct.pack("!H", 0x0806)
     arp = (struct.pack("!HHBBH", 1, 0x0800, 6, 4, 2) + bytes.fromhex("bbbbbbbbbbbb")
            + _socket.inet_aton("192.168.1.99") + bytes.fromhex("aaaaaaaaaaaa")
@@ -269,7 +273,7 @@ def test_arp_scan_sends_via_sendto_and_collects_reply(monkeypatch):
 
 def test_arp_scan_tolerates_send_errors(monkeypatch):
     import socket as _socket
-    from app import presence
+    from app.services.presence import scan as presence
     class FlakySock:
         def __init__(self, *a, **k): pass
         def bind(self, addr): pass
@@ -283,7 +287,7 @@ def test_arp_scan_tolerates_send_errors(monkeypatch):
                                    ["192.168.1.1", "192.168.1.2"], timeout=0.2) == {}
 
 def test_scan_falls_back_to_arp_table_when_raw_sockets_denied(monkeypatch):
-    from app import presence
+    from app.services.presence import scan as presence
     monkeypatch.setattr(presence, "detect_lan", lambda: ("wlan0", "192.168.1.50", "aa:aa:aa:aa:aa:aa", 24))
     def deny(*a, **k): raise PermissionError("Operation not permitted")
     monkeypatch.setattr(presence, "_arp_scan_tool_sync", deny)
@@ -305,7 +309,7 @@ Ending arp-scan 1.10.0: 256 hosts scanned in 2.318 seconds (110.44 hosts/sec). 3
 """
 
 def test_parse_arp_scan_output():
-    from app.presence import parse_arp_scan_output
+    from app.services.presence.scan import parse_arp_scan_output
     assert parse_arp_scan_output(ARP_SCAN_SAMPLE) == {
         "192.168.0.1": "6c:4c:bc:18:ba:0d",
         "192.168.0.15": "4e:e5:7b:e1:28:1e",
@@ -313,7 +317,7 @@ def test_parse_arp_scan_output():
     assert parse_arp_scan_output("") == {}
 
 def test_scan_uses_arp_scan_tool(monkeypatch):
-    from app import presence
+    from app.services.presence import scan as presence
     monkeypatch.setattr(presence, "detect_lan", lambda: ("wlo1", "192.168.0.50", "aa:aa:aa:aa:aa:aa", 24))
     monkeypatch.setattr(presence, "_arp_scan_tool_sync",
                         lambda iface, network: {"192.168.0.15": "4e:e5:7b:e1:28:1e"})
@@ -321,7 +325,7 @@ def test_scan_uses_arp_scan_tool(monkeypatch):
     assert presence.scan_present_macs() == {"4e:e5:7b:e1:28:1e"}
 
 def test_scan_falls_back_to_python_when_tool_unavailable(monkeypatch):
-    from app import presence
+    from app.services.presence import scan as presence
     def missing(iface, network): raise FileNotFoundError("arp-scan not found")
     monkeypatch.setattr(presence, "detect_lan", lambda: ("wlo1", "192.168.0.50", "aa:aa:aa:aa:aa:aa", 24))
     monkeypatch.setattr(presence, "_arp_scan_tool_sync", missing)
@@ -331,7 +335,7 @@ def test_scan_falls_back_to_python_when_tool_unavailable(monkeypatch):
     assert presence.scan_present_macs() == {"5e:f5:36:80:97:0e"}
 
 def test_default_iface_picks_lowest_metric():
-    from app.presence import _default_iface
+    from app.services.presence.scan import _default_iface
     route = ("Iface\tDestination\tGateway\tFlags\tRefCnt\tUse\tMetric\tMask\n"
              "eth0\t00000000\t0101A8C0\t0003\t0\t0\t600\t00000000\n"
              "wlan0\t00000000\t0101A8C0\t0003\t0\t0\t100\t00000000\n"
@@ -400,20 +404,20 @@ def test_store_list_events_order_limit_filter(tmp_path):
     assert [e["kind"] for e in store.list_events(limit=1)] == ["left"]   # limit
     assert [e["at"] for e in store.list_events(mac="aa:bb:cc:dd:ee:01")] == [2000.0, 1000.0]
 
-def test_announce_presence_neutral_text_for_other_speaker(monkeypatch, main_mod):
+def test_announce_presence_neutral_text_for_other_speaker(monkeypatch, make_runtime):
     import asyncio as _aio
     from types import SimpleNamespace
     submitted = []
-    async def metan(name, style):
+    async def metan(self, name, style):
         return SimpleNamespace(style_id=2, name="四国めたん", style_name="ノーマル")
     class FakeQueue:
         def submit(self, job):
             submitted.append(job)
             return 0
-    monkeypatch.setattr(main_mod, "resolve_auto_speaker", metan)
-    monkeypatch.setattr(main_mod, "queue", FakeQueue())
-    _aio.run(main_mod._announce_presence("タロウ", "left", None))
-    _aio.run(main_mod._announce_presence("タロウ", "returned", 3661))
+    monkeypatch.setattr(SpeakerService, "resolve_auto_speaker", metan)
+    monitor = PresenceMonitor(make_runtime(queue=FakeQueue()))
+    _aio.run(monitor.announce_presence("タロウ", "left", None))
+    _aio.run(monitor.announce_presence("タロウ", "returned", 3661))
     # ずんだもん以外が「なのだ」を喋らない
     assert submitted[0].preset_text == "タロウさん、いってらっしゃい"
     assert submitted[1].preset_text == "タロウさん、おかえりなさい。外出時間は1時間1分でした"
@@ -471,9 +475,9 @@ def test_store_daily_absence_aggregates_by_jst_date(tmp_path):
     store.record_event("aa:bb:cc:dd:ee:02", "母", "returned", t3, 1800.0)
     rows = store.daily_absence()
     assert rows == [
-        {"date": "2026-12-14", "absence_sec": 1800.0, "count": 0},
-        {"date": "2026-12-15", "absence_sec": 9000.0, "count": 2},
-        {"date": "2026-12-16", "absence_sec": 1800.0, "count": 1},
+        {"date": "2026-12-14", "absence_sec": 1800.0, "count": 0, "intervals": [[1410.0, 1440.0]], "devices": [{"mac": "aa:bb:cc:dd:ee:01", "name": "父", "intervals": [[1410.0, 1440.0]]}]},
+        {"date": "2026-12-15", "absence_sec": 9000.0, "count": 2, "intervals": [[0.0, 30.0], [1080.0, 1200.0]], "devices": [{"mac": "aa:bb:cc:dd:ee:01", "name": "父", "intervals": [[0.0, 30.0], [1080.0, 1200.0]]}]},
+        {"date": "2026-12-16", "absence_sec": 1800.0, "count": 1, "intervals": [[510.0, 540.0]], "devices": [{"mac": "aa:bb:cc:dd:ee:02", "name": "母", "intervals": [[510.0, 540.0]]}]},
     ]
     assert store.daily_absence(mac=mac) == rows[:2]
     since = datetime(2026, 12, 16, tzinfo=jst).timestamp()
@@ -490,17 +494,17 @@ def test_store_daily_absence_splits_across_midnight(tmp_path):
     ret = datetime(2026, 12, 15, 8, 0, tzinfo=jst)
     store.record_event(mac, "父", "returned", ret.timestamp(), (ret - left).total_seconds())
     assert store.daily_absence() == [
-        {"date": "2026-12-14", "absence_sec": 4 * 3600.0, "count": 0},
-        {"date": "2026-12-15", "absence_sec": 8 * 3600.0, "count": 1},
+        {"date": "2026-12-14", "absence_sec": 4 * 3600.0, "count": 0, "intervals": [[1200.0, 1440.0]], "devices": [{"mac": "aa:bb:cc:dd:ee:01", "name": "父", "intervals": [[1200.0, 1440.0]]}]},
+        {"date": "2026-12-15", "absence_sec": 8 * 3600.0, "count": 1, "intervals": [[0.0, 480.0]], "devices": [{"mac": "aa:bb:cc:dd:ee:01", "name": "父", "intervals": [[0.0, 480.0]]}]},
     ]
     # 期間で切り取る場合も重なる分だけ計上される
     since = datetime(2026, 12, 15, tzinfo=jst).timestamp()
     assert store.daily_absence(since=since) == [
-        {"date": "2026-12-15", "absence_sec": 8 * 3600.0, "count": 1},
+        {"date": "2026-12-15", "absence_sec": 8 * 3600.0, "count": 1, "intervals": [[0.0, 480.0]], "devices": [{"mac": "aa:bb:cc:dd:ee:01", "name": "父", "intervals": [[0.0, 480.0]]}]},
     ]
     until = datetime(2026, 12, 15, tzinfo=jst).timestamp()
     assert store.daily_absence(until=until) == [
-        {"date": "2026-12-14", "absence_sec": 4 * 3600.0, "count": 0},
+        {"date": "2026-12-14", "absence_sec": 4 * 3600.0, "count": 0, "intervals": [[1200.0, 1440.0]], "devices": [{"mac": "aa:bb:cc:dd:ee:01", "name": "父", "intervals": [[1200.0, 1440.0]]}]},
     ]
 
 
@@ -514,9 +518,9 @@ def test_store_daily_absence_multi_day_trip(tmp_path):
     ret = datetime(2026, 12, 16, 12, 0, tzinfo=jst)
     store.record_event(mac, "父", "returned", ret.timestamp(), (ret - left).total_seconds())
     assert store.daily_absence() == [
-        {"date": "2026-12-14", "absence_sec": 12 * 3600.0, "count": 0},
-        {"date": "2026-12-15", "absence_sec": 24 * 3600.0, "count": 0},
-        {"date": "2026-12-16", "absence_sec": 12 * 3600.0, "count": 1},
+        {"date": "2026-12-14", "absence_sec": 12 * 3600.0, "count": 0, "intervals": [[720.0, 1440.0]], "devices": [{"mac": "aa:bb:cc:dd:ee:01", "name": "父", "intervals": [[720.0, 1440.0]]}]},
+        {"date": "2026-12-15", "absence_sec": 24 * 3600.0, "count": 0, "intervals": [[0.0, 1440.0]], "devices": [{"mac": "aa:bb:cc:dd:ee:01", "name": "父", "intervals": [[0.0, 1440.0]]}]},
+        {"date": "2026-12-16", "absence_sec": 12 * 3600.0, "count": 1, "intervals": [[0.0, 720.0]], "devices": [{"mac": "aa:bb:cc:dd:ee:01", "name": "父", "intervals": [[0.0, 720.0]]}]},
     ]
 
 
@@ -529,7 +533,7 @@ def test_store_daily_absence_zero_and_absurd_values(tmp_path):
     store.record_event(mac, "父", "returned", t, 0.0)            # 0秒でも回数は残る
     store.record_event(mac, "父", "returned", t, 100 * 365 * 86400.0)  # 異常値は約10年に丸める
     rows = store.daily_absence()
-    assert rows[-1] == {"date": "2026-12-15", "absence_sec": 12 * 3600.0, "count": 2}
+    assert rows[-1] == {"date": "2026-12-15", "absence_sec": 12 * 3600.0, "count": 2, "intervals": [[0.0, 720.0]], "devices": [{"mac": "aa:bb:cc:dd:ee:01", "name": "父", "intervals": [[0.0, 720.0]]}]}
     assert sum(r["absence_sec"] for r in rows) == 3660 * 86400.0
 
 
@@ -540,4 +544,37 @@ def test_daily_absence_return_exactly_at_since_counts(tmp_path):
     base = datetime(2026, 12, 15, 0, 0, tzinfo=jst).timestamp()
     store.record_event("aa:bb:cc:dd:ee:ff", "野島", "returned", base, 3600)  # 帰宅が since と同時刻
     rows = store.daily_absence(None, base, base + 86400)
-    assert rows == [{"date": "2026-12-15", "absence_sec": 0, "count": 1}]
+    assert rows == [{"date": "2026-12-15", "absence_sec": 0, "count": 1, "intervals": [], "devices": []}]
+
+
+def test_daily_absence_multiple_devices_union_not_double_counted(tmp_path):
+    from datetime import datetime, timedelta, timezone
+    jst = timezone(timedelta(hours=9))
+    store = PresenceStore(tmp_path / "multi.db")
+    d = datetime(2026, 12, 15, tzinfo=jst)
+    def ev(mac, lh, rh):
+        left = d.replace(hour=lh); ret = d.replace(hour=rh)
+        store.record_event(mac, "x", "returned", ret.timestamp(), (ret - left).total_seconds())
+    ev("aa:bb:cc:dd:ee:01", 8, 19)    # スマホ 8:00-19:00
+    ev("aa:bb:cc:dd:ee:02", 8, 19)    # ウォッチも同時刻 (完全重複)
+    ev("aa:bb:cc:dd:ee:03", 20, 22)   # タブレット 20:00-22:00
+    rows = store.daily_absence()
+    assert rows == [{"date": "2026-12-15", "absence_sec": 13 * 3600.0, "count": 3,
+                     "intervals": [[480.0, 1140.0], [1200.0, 1320.0]],
+                     "devices": [
+                         {"mac": "aa:bb:cc:dd:ee:01", "name": "x", "intervals": [[480.0, 1140.0]]},
+                         {"mac": "aa:bb:cc:dd:ee:02", "name": "x", "intervals": [[480.0, 1140.0]]},
+                         {"mac": "aa:bb:cc:dd:ee:03", "name": "x", "intervals": [[1200.0, 1320.0]]},
+                     ]}]
+    # 端末で絞ればその端末分だけになる
+    assert store.daily_absence(mac="aa:bb:cc:dd:ee:03")[0]["absence_sec"] == 2 * 3600.0
+
+
+def test_daily_absence_total_keeps_second_precision(tmp_path):
+    from datetime import datetime, timedelta, timezone
+    jst = timezone(timedelta(hours=9))
+    store = PresenceStore(tmp_path / "prec.db")
+    ret = datetime(2026, 12, 15, 12, 0, 1, tzinfo=jst)
+    store.record_event("aa:bb:cc:dd:ee:01", "x", "returned", ret.timestamp(), 3661.0)
+    row = store.daily_absence()[0]
+    assert row["absence_sec"] == 3661.0

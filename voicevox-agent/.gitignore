@@ -6,3 +6,7 @@ web/dist/
 *.tsbuildinfo
 .venv-test/
 .pytest_cache/
+hs_err_pid*.log
+replay_pid*.log
+core
+core.*

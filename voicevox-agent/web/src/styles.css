@@ -213,7 +213,10 @@ h3 { margin: 0 0 0.6rem; font-size: 1.05rem; }
 .chart-head { display: flex; gap: 0.6rem; align-items: baseline; flex-wrap: wrap; }
 .chart-caption { color: var(--muted); font-size: 0.85rem; }
 .chart { width: 100%; height: auto; display: block; }
-.chart-bar { fill: var(--accent); }
+.chart-band { opacity: 0.75; }
+.chart-legend { display: flex; flex-wrap: wrap; gap: 0.4rem 1rem; margin: 0.4rem 0 0.2rem; font-size: 0.85rem; color: var(--muted); }
+.chart-legend-item { display: inline-flex; align-items: center; gap: 0.35rem; }
+.chart-legend-swatch { width: 14px; height: 14px; border-radius: 3px; display: inline-block; }
 .chart-grid { stroke: var(--border); stroke-width: 1; }
 .chart-axis { fill: var(--muted); font-size: 12px; }
 .chart-bar-hover { opacity: 0.65; }

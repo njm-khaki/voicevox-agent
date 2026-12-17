@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
-import { eventKindLabel, formatEventTime, describeEvent, periodQuery, totalPages, PAGE_SIZE, chartRange, fillDailySeries, formatAbsenceHours, type PresenceEvent } from "../src/history";
+import { eventKindLabel, formatEventTime, describeEvent, periodQuery, totalPages, PAGE_SIZE, type PresenceEvent } from "../src/history";
+import { chartRange, fillDailySeries, formatAbsenceHours, formatClock, bandLabel, collectDevices, DEVICE_COLORS, deviceDurationSec } from "../src/charts";
 
 const base: PresenceEvent = {
   id: 1, device_id: 1, mac: "aa:bb:cc:dd:ee:ff", name: "のじま",
@@ -87,12 +88,12 @@ describe("absence chart helpers", () => {
 
   it("記録のない日を0で埋める", () => {
     const series = fillDailySeries(
-      [{ date: "2026-12-14", absence_sec: 3600, count: 1 }],
+      [{ date: "2026-12-14", absence_sec: 3600, count: 1, intervals: [[540, 600]] }],
       "2026-12-13", "2026-12-15");
     expect(series).toEqual([
-      { date: "2026-12-13", absence_sec: 0, count: 0 },
-      { date: "2026-12-14", absence_sec: 3600, count: 1 },
-      { date: "2026-12-15", absence_sec: 0, count: 0 },
+      { date: "2026-12-13", absence_sec: 0, count: 0, intervals: [], devices: [] },
+      { date: "2026-12-14", absence_sec: 3600, count: 1, intervals: [[540, 600]] },
+      { date: "2026-12-15", absence_sec: 0, count: 0, intervals: [], devices: [] },
     ]);
   });
 
@@ -100,5 +101,41 @@ describe("absence chart helpers", () => {
     expect(formatAbsenceHours(0)).toBe("0");
     expect(formatAbsenceHours(2700)).toBe("45分");
     expect(formatAbsenceHours(30600)).toBe("8.5時間");
+  });
+
+  it("時刻の表記", () => {
+    expect(formatClock(0)).toBe("0:00");
+    expect(formatClock(485)).toBe("8:05");
+    expect(formatClock(1440)).toBe("24:00");
+    expect(formatClock(1500)).toBe("24:00");
+  });
+
+  it("外出時間帯の表記", () => {
+    expect(bandLabel(undefined)).toBe("外出なし");
+    expect(bandLabel([])).toBe("外出なし");
+    expect(bandLabel([[510, 1155]])).toBe("8:30–19:15");
+    expect(bandLabel([[510, 720], [780, 900], [960, 1080], [1200, 1320]], 3))
+      .toBe("8:30–12:00、13:00–15:00、16:00–18:00 ほか1件");
+  });
+
+  it("端末の色割り当てはMAC順で安定する", () => {
+    const series = [
+      { date: "2026-12-14", absence_sec: 1, count: 1, intervals: [[540, 600]] as [number, number][],
+        devices: [{ mac: "aa:bb:cc:dd:ee:02", name: "タブレット", intervals: [[540, 600]] as [number, number][] }] },
+      { date: "2026-12-15", absence_sec: 1, count: 1, intervals: [[540, 600]] as [number, number][],
+        devices: [{ mac: "aa:bb:cc:dd:ee:01", name: "スマホ", intervals: [[540, 600]] as [number, number][] },
+                  { mac: "aa:bb:cc:dd:ee:02", name: "タブレット", intervals: [[540, 600]] as [number, number][] }] },
+    ];
+    expect(collectDevices(series)).toEqual([
+      { mac: "aa:bb:cc:dd:ee:01", name: "スマホ", color: DEVICE_COLORS[0] },
+      { mac: "aa:bb:cc:dd:ee:02", name: "タブレット", color: DEVICE_COLORS[1] },
+    ]);
+    expect(collectDevices([])).toEqual([]);
+  });
+
+  it("端末ごとの外出時間", () => {
+    expect(deviceDurationSec({ mac: "m", name: "x", intervals: [[510, 1155], [1200, 1320]] }))
+      .toBe((645 + 120) * 60);
+    expect(deviceDurationSec({ mac: "m", name: "x", intervals: [] })).toBe(0);
   });
 });

@@ -3,6 +3,7 @@ import { useMachine } from "@xstate/react";
 import { createLoadMachine, isLoading, loadData, type LoadEvent } from "./loadMachine";
 import { sendChecked } from "./stateMachine";
 import { api } from "./api/client";
+import { AbsenceChart, AbsenceTimeline, chartRange, fillDailySeries, CHART_DAYS, type DailyAbsence } from "./charts";
 
 export type PresenceEvent = {
   id: number; device_id: number | null; mac: string; name: string;
@@ -57,140 +58,7 @@ export function totalPages(total: number, perPage: number = PAGE_SIZE): number {
 }
 
 
-export type DailyAbsence = { date: string; absence_sec: number; count: number };
 
-export const CHART_DAYS = 30;
-export const CHART_MAX_DAYS = 92;
-
-function toDateStr(d: Date): string {
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-}
-function addDays(dateStr: string, days: number): string {
-  const [y, m, d] = dateStr.split("-").map(Number);
-  return toDateStr(new Date(y, m - 1, d + days));
-}
-function diffDays(start: string, end: string): number {
-  const [y1, m1, d1] = start.split("-").map(Number);
-  const [y2, m2, d2] = end.split("-").map(Number);
-  return Math.round((Date.UTC(y2, m2 - 1, d2) - Date.UTC(y1, m1 - 1, d1)) / 86400000);
-}
-
-/**
- * グラフ表示期間 (開始日・終了日) を決める。
- * 期間未指定は直近30日、片側だけ指定はもう片側を補い、長すぎる場合は直近92日に丸める。
- */
-export function chartRange(startDate: string, endDate: string, today: Date): { start: string; end: string } {
-  // 集計は日本時間の日付で行うため、「今日」も日本時間で判定する
-  const todayStr = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Tokyo" }).format(today);
-  let end = endDate && endDate < todayStr ? endDate : todayStr;
-  let start = startDate || addDays(end, -(CHART_DAYS - 1));
-  if (diffDays(start, end) > CHART_MAX_DAYS - 1) start = addDays(end, -(CHART_MAX_DAYS - 1));
-  if (start > end) start = end;
-  return { start, end };
-}
-
-/** 集計結果に記録のない日を0で埋め、連続した日別系列にする。 */
-export function fillDailySeries(rows: DailyAbsence[], start: string, end: string): DailyAbsence[] {
-  const byDate = new Map(rows.map(r => [r.date, r]));
-  const series: DailyAbsence[] = [];
-  for (let d = start; d <= end; d = addDays(d, 1)) {
-    series.push(byDate.get(d) ?? { date: d, absence_sec: 0, count: 0 });
-  }
-  return series;
-}
-
-/** 外出時間の秒数をグラフ用の短い表記にする。 */
-export function formatAbsenceHours(sec: number): string {
-  if (sec <= 0) return "0";
-  if (sec < 3600) return `${Math.round(sec / 60)}分`;
-  return `${(sec / 3600).toFixed(1)}時間`;
-}
-
-function AbsenceChart({ series }: { series: DailyAbsence[] }) {
-  const [hover, setHover] = useState<number | null>(null);
-  const hitRefs = useRef<(SVGRectElement | null)[]>([]);
-  // フィルタ変更で系列が変わったら、古い位置のツールチップを残さない
-  useEffect(() => { setHover(null); }, [series]);
-  const focusIndex = hover ?? series.length - 1;
-  const W = 720, H = 260, padL = 52, padR = 12, padT = 26, padB = 32;
-  const plotW = W - padL - padR, plotH = H - padT - padB;
-  const maxSec = Math.max(0, ...series.map(d => d.absence_sec));
-  const maxHours = Math.max(1, Math.ceil(maxSec / 3600));
-  const slot = plotW / Math.max(1, series.length);
-  const barW = Math.max(2, slot * 0.7);
-  const labelStep = Math.ceil(series.length / 10);
-  const y = (sec: number) => padT + plotH - (sec / (maxHours * 3600)) * plotH;
-  return (
-    <svg className="chart" viewBox={`0 0 ${W} ${H}`} role="img" aria-label="日別外出時間グラフ"
-         onMouseLeave={() => setHover(null)}>
-      {[0, 0.5, 1].map(ratio => (
-        <g key={ratio}>
-          <line x1={padL} x2={W - padR} y1={y(maxHours * 3600 * ratio)} y2={y(maxHours * 3600 * ratio)}
-                className="chart-grid" />
-          <text x={padL - 8} y={y(maxHours * 3600 * ratio) + 4} textAnchor="end" className="chart-axis">
-            {maxHours * ratio}時間
-          </text>
-        </g>
-      ))}
-      {series.map((d, i) => {
-        const x = padL + i * slot + (slot - barW) / 2;
-        const [, m, day] = d.date.split("-").map(Number);
-        return (
-          <g key={d.date}>
-            {/* 数値は常時表示せず、マウスオーバー (タップ・フォーカス) した棒だけツールチップで出す。
-                当たり判定は棒の有無によらず列全体にする */}
-            <rect x={padL + i * slot} y={padT} width={slot} height={plotH}
-                  fill="transparent" className="chart-hit"
-                  ref={el => { hitRefs.current[i] = el; }}
-                  tabIndex={i === focusIndex ? 0 : -1}
-                  role="button"
-                  aria-label={`${Number(d.date.slice(5, 7))}月${Number(d.date.slice(8, 10))}日 外出${formatAbsenceHours(d.absence_sec)}（${d.count}回）`}
-                  onMouseEnter={() => setHover(i)}
-                  onClick={() => setHover(hover === i ? null : i)}
-                  onFocus={() => setHover(i)} onBlur={() => setHover(null)}
-                  onKeyDown={e => {
-                    if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
-                    e.preventDefault();
-                    const next = Math.min(series.length - 1,
-                      Math.max(0, i + (e.key === "ArrowRight" ? 1 : -1)));
-                    hitRefs.current[next]?.focus();
-                  }} />
-            <rect x={x} y={y(d.absence_sec)} width={barW} pointerEvents="none"
-                  height={Math.max(0, padT + plotH - y(d.absence_sec))} rx={2}
-                  className={hover === i ? "chart-bar chart-bar-hover" : "chart-bar"} />
-            {i % labelStep === 0 && (
-              <text x={x + barW / 2} y={H - 10} textAnchor="middle" className="chart-axis">
-                {m}/{day}
-              </text>
-            )}
-          </g>
-        );
-      })}
-      {hover !== null && series[hover] && (() => {
-        const d = series[hover];
-        const [, m, day] = d.date.split("-").map(Number);
-        const label = `${m}/${day} ${formatAbsenceHours(d.absence_sec)}（${d.count}回）`;
-        // 全角13px・半角7.5px換算でツールチップ幅を見積もる
-        const boxW = [...label].reduce((w, c) => w + (c.charCodeAt(0) > 0x2000 ? 13 : 7.5), 20);
-        const cx = padL + hover * slot + slot / 2;
-        const boxX = Math.min(Math.max(cx - boxW / 2, padL), W - padR - boxW);
-        const boxY = Math.max(2, y(d.absence_sec) - 36);
-        return (
-          <g pointerEvents="none">
-            <rect x={boxX} y={boxY} width={boxW} height={28} rx={6} className="chart-tooltip" />
-            <text x={boxX + boxW / 2} y={boxY + 19} textAnchor="middle" className="chart-tooltip-text">
-              {label}
-            </text>
-          </g>
-        );
-      })()}
-    </svg>
-  );
-}
-
-// 一覧・ページ番号・総件数は一体で保持し、ページャーの表示が
-// 表示中の一覧と常に一致するようにする (取得中は前回の結果を表示し続ける)
 type HistoryPage = { events: PresenceEvent[]; page: number; total: number };
 const historyMachine = createLoadMachine<HistoryPage>("presenceHistory");
 
@@ -327,6 +195,15 @@ export function PresenceHistory() {
             ? <AbsenceChart series={daily} />
             : <p className="empty">この期間の外出記録はありません。</p>}
       </div>
+      {daily !== null && daily.some(d => d.absence_sec > 0) && (
+        <div className="chart-box">
+          <div className="chart-head">
+            <strong>外出時間帯</strong>
+            <span className="chart-caption">縦軸は時刻、着色部分が外出していた時間帯です</span>
+          </div>
+          <AbsenceTimeline series={daily} />
+        </div>
+      )}
       {total > 0 && pager}
       <ul className="rows">
         {events.map(e => {
