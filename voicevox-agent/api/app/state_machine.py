@@ -27,7 +27,7 @@ from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     # 実行時の循環インポートを避けるため型チェック時のみ参照する
-    from app.main import AnnounceRequest, Speaker
+    from app.schemas import AnnounceRequest, Speaker
 
 log = logging.getLogger("voicevox_agent.fsm")
 

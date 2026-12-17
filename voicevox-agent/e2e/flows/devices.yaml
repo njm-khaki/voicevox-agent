@@ -1,0 +1,6 @@
+url: ${BASE_URL}
+name: 端末登録画面が表示される
+---
+- launchApp
+- tapOn: "端末登録"
+- assertVisible: ".*MAC.*"

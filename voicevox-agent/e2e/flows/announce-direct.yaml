@@ -1,0 +1,21 @@
+# ?text= で直接読み上げモード＋本文入力済みの状態で開く
+# (Maestro Web の inputText はフォーカス先が安定しないため、入力済み状態から検証する)
+url: ${BASE_URL}/?text=%E3%83%86%E3%82%B9%E3%83%88%E3%81%A7%E3%81%99
+name: 直接読み上げが完了する
+---
+- launchApp
+- assertVisible: "読み上げ"
+# 送信ボタンは画面下部にあり、ビューポート外だと tapOn が見つけられないためスクロールする
+# (正規表現をアンカーして「読み上げる文章」ラベルとの部分一致を避ける)
+- scrollUntilVisible:
+    element:
+      text: "^読み上げる$"
+    direction: DOWN
+- tapOn: "^読み上げる$"
+# 完了メッセージは送信ボタンの下（ビューポート外）に出るため、
+# スクロールしながら出現を待つ
+- scrollUntilVisible:
+    element:
+      text: ".*完了.*"
+    direction: DOWN
+    timeout: 30000

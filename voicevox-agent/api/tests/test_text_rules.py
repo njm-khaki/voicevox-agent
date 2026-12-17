@@ -1,5 +1,6 @@
 """文章生成まわりの純粋関数のテスト。"""
-from app.main import _trim_at_sentence, character_profile
+from app.prompts import character_profile
+from app.services.generation import _trim_at_sentence
 
 def test_trim_keeps_short_text():
     assert _trim_at_sentence("短い文です。") == "短い文です。"
@@ -28,7 +29,7 @@ def test_character_profile_fallback():
     profile = character_profile("未登録キャラ")
     assert "未登録キャラ" in profile
 
-from app.main import split_text_for_synthesis, _merge_wavs
+from app.services.synthesis import SynthesisService, _merge_wavs, split_text_for_synthesis
 import wave
 
 def test_split_short_text_single_chunk():
@@ -64,7 +65,6 @@ def test_merge_wavs_frames(tmp_path):
         assert w.getframerate() == 24000
 
 import pytest
-from app import main as main_mod
 
 def test_split_rejects_nonpositive_max_chars():
     with pytest.raises(ValueError):
@@ -97,19 +97,20 @@ def test_merge_wavs_three_parts_two_gaps(tmp_path):
     with wave.open(str(out), "rb") as w:
         assert w.getnframes() == 3000 + 4800 * 2   # 断片×3 + 無音×2
 
-def test_synthesize_chunk_failure_cleans_up(tmp_path, monkeypatch):
+def test_synthesize_chunk_failure_cleans_up(tmp_path, monkeypatch, make_runtime):
     import asyncio
-    monkeypatch.setattr(main_mod, "AUDIO_TMP_DIR", tmp_path)
+    from app.config import Settings
     calls = {"n": 0}
-    async def flaky(text, speaker_id, speed):
+    async def flaky(self, text, speaker_id, speed):
         calls["n"] += 1
         if calls["n"] == 2:
             raise RuntimeError("boom")
         return _tiny_wav_bytes()
-    monkeypatch.setattr(main_mod, "_synth_one", flaky)
+    monkeypatch.setattr(SynthesisService, "_synth_one", flaky)
     text = "あ" * 40 + "。" + "い" * 40 + "。" + "う" * 40 + "。"
     with pytest.raises(RuntimeError):
-        asyncio.run(main_mod.synthesize(text, 3, 1.0))
+        service = SynthesisService(make_runtime(settings=Settings(audio_tmp_dir=tmp_path)))
+        asyncio.run(service.synthesize(text, 3, 1.0))
     assert list(tmp_path.glob("*.wav")) == []       # 断片・結果とも残らない
 
 def _tiny_wav_bytes() -> bytes:

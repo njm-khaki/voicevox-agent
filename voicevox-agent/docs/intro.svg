@@ -1,0 +1,67 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="1000" viewBox="0 0 1600 1000" font-family="'Noto Sans CJK JP','Hiragino Sans',sans-serif">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#eaf6ef"/>
+      <stop offset="1" stop-color="#ffffff"/>
+    </linearGradient>
+  </defs>
+  <rect width="1600" height="1000" fill="url(#bg)"/>
+
+  <!-- タイトル -->
+  <text x="800" y="105" text-anchor="middle" font-size="72" font-weight="bold" fill="#1d3a2a">VOICEVOX Agent</text>
+  <text x="800" y="165" text-anchor="middle" font-size="36" fill="#3c6b52">おうちで話しかけてくれる、AIアナウンサー</text>
+
+  <!-- 家 -->
+  <g>
+    <polygon points="800,215 1130,430 470,430" fill="#2f9e6e"/>
+    <rect x="540" y="430" width="520" height="330" rx="12" fill="#ffffff" stroke="#cfe6d8" stroke-width="4"/>
+    <!-- スピーカー -->
+    <rect x="735" y="520" width="130" height="180" rx="24" fill="#2f9e6e"/>
+    <circle cx="800" cy="585" r="34" fill="#ffffff" opacity="0.9"/>
+    <circle cx="800" cy="660" r="20" fill="#ffffff" opacity="0.7"/>
+    <!-- 音波 -->
+    <path d="M 900 555 A 80 80 0 0 1 900 665" fill="none" stroke="#2f9e6e" stroke-width="10" stroke-linecap="round"/>
+    <path d="M 945 525 A 130 130 0 0 1 945 695" fill="none" stroke="#2f9e6e" stroke-width="10" stroke-linecap="round" opacity="0.55"/>
+    <path d="M 700 555 A 80 80 0 0 0 700 665" fill="none" stroke="#2f9e6e" stroke-width="10" stroke-linecap="round"/>
+    <path d="M 655 525 A 130 130 0 0 0 655 695" fill="none" stroke="#2f9e6e" stroke-width="10" stroke-linecap="round" opacity="0.55"/>
+    <text x="800" y="740" text-anchor="middle" font-size="27" fill="#3c6b52">使っていないPCとスピーカーで動きます</text>
+  </g>
+
+  <!-- 左カード: 朝 -->
+  <g>
+    <rect x="60" y="300" width="380" height="300" rx="24" fill="#ffffff" stroke="#f3d9ae" stroke-width="4"/>
+    <circle cx="150" cy="385" r="42" fill="#f6b352"/>
+    <g stroke="#f6b352" stroke-width="8" stroke-linecap="round">
+      <line x1="150" y1="315" x2="150" y2="330"/>
+      <line x1="95" y1="340" x2="106" y2="351"/>
+      <line x1="205" y1="340" x2="194" y2="351"/>
+      <line x1="80" y1="385" x2="95" y2="385"/>
+      <line x1="205" y1="385" x2="220" y2="385"/>
+    </g>
+    <text x="250" y="400" font-size="40" font-weight="bold" fill="#1d3a2a">朝7時</text>
+    <text x="95" y="470" font-size="30" fill="#33503f">目覚ましの挨拶と</text>
+    <text x="95" y="515" font-size="30" fill="#33503f">今日のニュースを</text>
+    <text x="95" y="560" font-size="30" fill="#33503f">声で教えてくれます</text>
+  </g>
+
+  <!-- 右カード: 頼む -->
+  <g>
+    <rect x="1160" y="300" width="380" height="300" rx="24" fill="#ffffff" stroke="#bcd7f0" stroke-width="4"/>
+    <rect x="1225" y="335" width="70" height="120" rx="14" fill="#3b82c4"/>
+    <rect x="1237" y="352" width="46" height="72" rx="6" fill="#ffffff"/>
+    <circle cx="1260" cy="440" r="6" fill="#ffffff"/>
+    <text x="1330" y="400" font-size="40" font-weight="bold" fill="#1d3a2a">頼めば話す</text>
+    <text x="1195" y="470" font-size="30" fill="#33503f">スマホやPCから</text>
+    <text x="1195" y="515" font-size="28" fill="#33503f">「天気を教えて」と頼むと</text>
+    <text x="1195" y="560" font-size="28" fill="#33503f">AIが文章を作って読み上げ</text>
+  </g>
+
+  <!-- 下カード: 入退室 -->
+  <g>
+    <rect x="240" y="800" width="1120" height="150" rx="24" fill="#ffffff" stroke="#d9c8f2" stroke-width="4"/>
+    <text x="800" y="858" text-anchor="middle" font-size="36" font-weight="bold" fill="#1d3a2a">出かけると「いってらっしゃい」、帰ると「おかえりなさい」</text>
+    <text x="800" y="912" text-anchor="middle" font-size="29" fill="#33503f">スマホの出入りを見守って声をかけ、外出時間もグラフで振り返れます</text>
+  </g>
+
+  <text x="800" y="985" text-anchor="middle" font-size="24" fill="#6b8a78">すべて家の中のネットワークだけで動きます</text>
+</svg>
