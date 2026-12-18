@@ -147,9 +147,10 @@ fi
 # --- 8. 起動（任意） --------------------------------------------------------------
 if [ "$START" = 1 ]; then
   if [ "$DRY_RUN" = 0 ]; then
-    # 未設定と、.env.example のプレースホルダのままを弾く
+    # 未設定と、.env.example のプレースホルダのままを弾く（末尾まで一致させる。
+    # AIzaSyx で始まる実キーまで弾かないため）
     if ! grep -q '^GEMINI_API_KEY=.\+' "$PROJECT_DIR/.env" \
-       || grep -q '^GEMINI_API_KEY=AIzaSyx\+' "$PROJECT_DIR/.env"; then
+       || grep -qE '^GEMINI_API_KEY=AIzaSyx+$' "$PROJECT_DIR/.env"; then
       echo "GEMINI_API_KEY が未設定（またはプレースホルダのまま）のため起動を中止します。.env を編集してから再実行してください。" >&2
       exit 1
     fi
