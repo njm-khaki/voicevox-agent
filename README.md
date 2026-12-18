@@ -170,6 +170,17 @@ API内蔵のスケジューラが、毎日 **7:00（日本時間）** にジョ�
 
 ## 1. 環境構築手順（Ubuntu 26.04 LTS クリーンインストールから）
 
+> **一括セットアップ**: Ubuntu インストールと Wi-Fi 接続が済んでいれば、以下 1-2〜1-5 と .env 作成の大部分はスクリプトでまとめて実行できます（冪等。固定IP設定と APIキー入力は手動）。
+>
+> ```bash
+> ./scripts/setup-ubuntu.sh            # 環境構築のみ
+> ./scripts/setup-ubuntu.sh --with-ufw # ファイアウォール設定も行う
+> ./scripts/setup-ubuntu.sh --start    # 構築後に docker compose up -d --build まで実行
+> ./scripts/setup-ubuntu.sh --dry-run  # 実行せずコマンドを表示するだけ
+> ```
+>
+> Docker 公式リポジトリが対象リリースに無い場合は Ubuntu 公式パッケージへ自動でフォールバックします。linger 有効化と自動サスペンド無効化も行います。以下は手動で行う場合の手順です。
+
 ### 1-1. Ubuntu のインストール
 
 1. 別のPCで Ubuntu 26.04 LTS Desktop (GUI版) の ISO をダウンロードし、USBメモリへ書き込む（Rufus / balenaEtcher 等）。
