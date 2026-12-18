@@ -129,7 +129,7 @@ fi
 if [ "$WITH_UFW" = 1 ]; then
   log "ufw を設定します（OpenSSH / 8080 / 8000 を許可）"
   run sudo apt-get install -y ufw
-  run sudo ufw allow OpenSSH
+  run sudo ufw allow 22/tcp   # OpenSSH プロファイルは openssh-server 未導入だと存在しないためポートで指定
   run sudo ufw allow 8080/tcp
   run sudo ufw allow 8000/tcp
   run sudo ufw --force enable
@@ -146,9 +146,19 @@ fi
 
 # --- 8. 起動（任意） --------------------------------------------------------------
 if [ "$START" = 1 ]; then
-  if [ "$DRY_RUN" = 0 ] && ! grep -q '^GEMINI_API_KEY=.\+' "$PROJECT_DIR/.env"; then
-    echo "GEMINI_API_KEY が未設定のため起動を中止します。.env を編集してから再実行してください。" >&2
-    exit 1
+  if [ "$DRY_RUN" = 0 ]; then
+    # 未設定と、.env.example のプレースホルダのままを弾く
+    if ! grep -q '^GEMINI_API_KEY=.\+' "$PROJECT_DIR/.env" \
+       || grep -q '^GEMINI_API_KEY=AIzaSyx\+' "$PROJECT_DIR/.env"; then
+      echo "GEMINI_API_KEY が未設定（またはプレースホルダのまま）のため起動を中止します。.env を編集してから再実行してください。" >&2
+      exit 1
+    fi
+    # キーとモデルの事前チェック（生成しないので課金なし）。失敗したら起動しない
+    log "GEMINI_API_KEY とモデルを事前チェックします"
+    if ! "$PROJECT_DIR/scripts/check-gemini-key.sh"; then
+      echo "事前チェックに失敗したため起動を中止します（終了コードの意味は README 2-2 参照）。" >&2
+      exit 1
+    fi
   fi
   log "docker compose up -d --build を実行します"
   if docker info >/dev/null 2>&1; then
