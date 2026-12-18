@@ -6,6 +6,7 @@ from datetime import datetime
 from fastapi import APIRouter, HTTPException, Query, Request, Response
 
 from app.schemas import JST, AnnouncementError, AnnouncementOut, AnnounceRequest, Speaker
+from app.services.errors import AnnounceError
 from app.services.scheduler import SchedulerService
 from app.services.speakers import SpeakerService
 from app.state_machine import AnnounceJob
@@ -14,12 +15,10 @@ log = logging.getLogger("voicevox_agent")
 router = APIRouter()
 
 def _announcement_out(job: AnnounceJob) -> AnnouncementOut:
-    req = job.req
-    mode = ("preset" if job.source == "presence"
-            else "direct" if req is not None and req.text else "generate")
+    # mode と prompt の判定はジョブ投入時点で確定済み。ここでは再判定しない
     return AnnouncementOut(
-        id=job.request_id, state=job.state.value, source=job.source, mode=mode,
-        prompt=job.preset_text if job.preset_text else ((req.prompt or "") if req else ""),
+        id=job.request_id, state=job.state.value, source=job.source, mode=job.mode.value,
+        prompt=job.display_prompt,
         speaker_id=job.speaker.style_id if job.speaker else 0, speaker_name=job.speaker_name,  # 解決済みの話者を正とする
         generated_text=job.generated_text or None,
         error=(AnnouncementError(status=job.error_status, detail=job.error_detail)
@@ -48,7 +47,10 @@ async def health(request: Request):
 
 @router.get("/api/v1/speakers", response_model=list[Speaker], tags=["speakers"])
 async def speakers(request: Request):
-    return await SpeakerService(request.app.state.runtime).fetch_speakers()
+    try:
+        return await SpeakerService(request.app.state.runtime).fetch_speakers()
+    except AnnounceError as e:  # サービス層の判定をHTTPへ変換するのは境界の責務
+        raise HTTPException(e.status, e.detail)
 
 @router.post("/api/v1/announcements", response_model=AnnouncementOut, status_code=202, tags=["announcements"])
 async def create_announcement(request: Request, req: AnnounceRequest, response: Response):
@@ -56,18 +58,21 @@ async def create_announcement(request: Request, req: AnnounceRequest, response: 
     以後の状態は GET /api/v1/announcements/{id} で取得する (長時間リクエストを避ける)。"""
     runtime = request.app.state.runtime
     # 不正な speaker_id はキューに積む前に 400 で返す (順番待ちさせない)
-    if req.speaker_id is not None:
-        speaker = await SpeakerService(runtime).resolve_speaker(req.speaker_id)
-    elif runtime.settings.default_speaker_id is not None:
-        speaker = await SpeakerService(runtime).resolve_speaker(runtime.settings.default_speaker_id)
-    else:
-        speaker = await SpeakerService(runtime).resolve_random_speaker()
+    try:
+        if req.speaker_id is not None:
+            speaker = await SpeakerService(runtime).resolve_speaker(req.speaker_id)
+        elif runtime.settings.default_speaker_id is not None:
+            speaker = await SpeakerService(runtime).resolve_speaker(runtime.settings.default_speaker_id)
+        else:
+            speaker = await SpeakerService(runtime).resolve_random_speaker()
+    except AnnounceError as e:
+        raise HTTPException(e.status, e.detail)
     req.speaker_id = speaker.style_id   # ジョブ内では解決済み ID に正規化する (合成・表現が参照するため)
     job = AnnounceJob(request_id=str(uuid.uuid4()), req=req, speaker=speaker,
                       speaker_name=speaker.name, preset_text=req.text, source="web")
     ahead = runtime.queue.submit(job)
     log.info("announcement created id=%s mode=%s speaker=%s waiting_ahead=%d",
-             job.request_id, "direct" if req.text else "generate", speaker.name, ahead)
+             job.request_id, job.mode.value, speaker.name, ahead)
     response.headers["Location"] = f"/api/v1/announcements/{job.request_id}"
     return _announcement_out(job)
 

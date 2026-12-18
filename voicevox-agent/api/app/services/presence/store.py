@@ -3,10 +3,30 @@
 Docker の名前付きボリューム上に置くため、コンテナを落としても保持される。
 """
 import sqlite3, threading, time
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from app.services.presence.mac import normalize_mac
+
+@dataclass(frozen=True)
+class DeviceRecord:
+    """登録端末と在席状態。境界の外へは型付きで渡し、0/1 や dict の解釈を
+    受け手に再判定させない（present は None=未確認 / True=在室 / False=外出）。"""
+    id: int
+    mac: str
+    name: str
+    is_owner: bool
+    present: bool | None
+    left_at: float | None
+    last_seen: float | None
+
+@dataclass(frozen=True)
+class OwnerStatus:
+    """オーナー端末の在席集計（目覚ましの実行可否判定の材料）。"""
+    owners: int
+    home: int
+    unknown: int
 
 class PresenceStore:
     def __init__(self, db_path: Path) -> None:
@@ -39,19 +59,22 @@ class PresenceStore:
                 self._conn.execute(
                     "ALTER TABLE devices ADD COLUMN is_owner INTEGER NOT NULL DEFAULT 0")
 
-    def list_devices(self) -> list[dict]:
+    def list_devices(self) -> list[DeviceRecord]:
         with self._lock:
             rows = self._conn.execute(
                 """SELECT d.id, d.mac, d.name, d.is_owner, d.created_at,
                           s.present AS present, s.left_at AS left_at, s.last_seen AS last_seen
                    FROM devices d LEFT JOIN presence_state s ON s.mac = d.mac
                    ORDER BY d.id""").fetchall()
-        return [dict(r) for r in rows]
+        return [DeviceRecord(
+            id=r["id"], mac=r["mac"], name=r["name"], is_owner=bool(r["is_owner"]),
+            present=None if r["present"] is None else bool(r["present"]),
+            left_at=r["left_at"], last_seen=r["last_seen"]) for r in rows]
 
-    def get_device(self, device_id: int) -> dict | None:
-        return next((d for d in self.list_devices() if d["id"] == device_id), None)
+    def get_device(self, device_id: int) -> DeviceRecord | None:
+        return next((d for d in self.list_devices() if d.id == device_id), None)
 
-    def add_device(self, mac: str, name: str, is_owner: bool = False) -> dict:
+    def add_device(self, mac: str, name: str, is_owner: bool = False) -> DeviceRecord:
         try:
             with self._lock, self._conn:
                 cur = self._conn.execute(
@@ -60,9 +83,9 @@ class PresenceStore:
                 device_id = cur.lastrowid
         except sqlite3.IntegrityError:
             raise ValueError(f"MACアドレス {mac} は既に登録されています")
-        return next(d for d in self.list_devices() if d["id"] == device_id)
+        return next(d for d in self.list_devices() if d.id == device_id)
 
-    def update_device(self, device_id: int, name: str, is_owner: bool = False) -> dict | None:
+    def update_device(self, device_id: int, name: str, is_owner: bool = False) -> DeviceRecord | None:
         """氏名とオーナー区分を変更する。対象が無ければ None。"""
         with self._lock, self._conn:
             cur = self._conn.execute(
@@ -70,9 +93,9 @@ class PresenceStore:
                 (name, 1 if is_owner else 0, device_id))
             if cur.rowcount == 0:
                 return None
-        return next((d for d in self.list_devices() if d["id"] == device_id), None)
+        return next((d for d in self.list_devices() if d.id == device_id), None)
 
-    def owner_status(self) -> dict:
+    def owner_status(self) -> OwnerStatus:
         """オーナー端末の在席状況を返す (目覚ましの実行可否判定用)。
 
         owners: オーナー端末の総数 / home: 在室中 / unknown: 状態未確認
@@ -83,9 +106,9 @@ class PresenceStore:
                 """SELECT s.present AS present
                    FROM devices d LEFT JOIN presence_state s ON s.mac = d.mac
                    WHERE d.is_owner = 1""").fetchall()
-        return {"owners": len(rows),
-                "home": sum(1 for r in rows if r["present"]),
-                "unknown": sum(1 for r in rows if r["present"] is None)}
+        return OwnerStatus(owners=len(rows),
+                           home=sum(1 for r in rows if r["present"]),
+                           unknown=sum(1 for r in rows if r["present"] is None))
 
     def delete_device(self, device_id: int) -> bool:
         with self._lock, self._conn:

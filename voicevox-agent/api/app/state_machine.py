@@ -69,6 +69,16 @@ TRANSITIONS: dict[tuple[JobState, JobEvent], JobState] = {
 class InvalidTransitionError(RuntimeError):
     pass
 
+class JobMode(Enum):
+    """ジョブの投入時点で確定する読み上げ方式。
+
+    方式の判定は投入境界で一度だけ行い、以降（表現・ログ・処理）は
+    再判定せずこの値を使う。判定材料は投入元と preset_text / req.text。
+    """
+    GENERATE = "generate"  # Geminiで文章を生成して読み上げる
+    DIRECT = "direct"      # 指定された文章をそのまま読み上げる
+    PRESET = "preset"      # 定型文（入退室アナウンス）を読み上げる
+
 @dataclass
 class AnnounceJob:
     request_id: str
@@ -86,9 +96,25 @@ class AnnounceJob:
     error_status: int | None = None
     error_detail: str = ""
     done: asyncio.Event = field(default_factory=asyncio.Event)
+    mode: JobMode = field(init=False)
 
     def __post_init__(self) -> None:
+        # 方式はここで一度だけ確定させる。表示側で source や req.text から
+        # 再判定しない（判定が複数箇所に散ると、変更時に漏れるため）
+        if self.source == "presence":
+            self.mode = JobMode.PRESET
+        elif self.preset_text:
+            self.mode = JobMode.DIRECT
+        else:
+            self.mode = JobMode.GENERATE
         self.history.append((self.state.value, time.monotonic()))
+
+    @property
+    def display_prompt(self) -> str:
+        """表現上の prompt。定型文・直接読み上げでは読み上げ文そのもの。"""
+        if self.preset_text:
+            return self.preset_text
+        return (self.req.prompt or "") if self.req else ""
 
     @property
     def is_terminal(self) -> bool:

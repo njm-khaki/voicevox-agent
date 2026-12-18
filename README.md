@@ -29,6 +29,7 @@ Webアプリで指定したプロンプトの文章を Gemini API で生成し�
 - [API設計書](voicevox-agent/docs/api-design.md) — リソース設計とエンドポイント仕様（正本は OpenAPI）
 - [DB設計書](voicevox-agent/docs/database-design.md) — SQLite テーブル定義とライフサイクル
 - [設計判断記録（ADR）](voicevox-agent/docs/adr.md) — 主要な設計判断の根拠と代替案
+- [テスト戦略](voicevox-agent/docs/test-strategy.md) — テストの階層、モック方針、E2E、自動テストの対象外と手動確認
 
 ## クイックスタート
 
@@ -361,7 +362,7 @@ curl http://localhost:8000/api/v1/speakers # キャラクター・style id 一�
 ## 4. テスト
 
 ```bash
-./scripts/run-tests.sh # バックエンド: 専用 venv (.venv-test) を作って pytest (120件) と mypy 型チェックを実行
+./scripts/run-tests.sh # バックエンド: 専用 venv (.venv-test) を作って pytest (121件) と mypy 型チェックを実行
 ./scripts/run-web-tests.sh # Web: vitest (52件)
 ```
 

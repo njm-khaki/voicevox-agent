@@ -60,7 +60,7 @@ class PresenceMonitor:
                         scan_present_macs, self.runtime.settings.presence_subnet or None)
                     now = time.time()
                     for d in devices:
-                        mac = d["mac"]
+                        mac = d.mac
                         if not self.runtime.presence_tracker.is_known(mac):
                             saved = self.runtime.presence_store.get_state(mac)
                             if saved is not None:
@@ -71,7 +71,7 @@ class PresenceMonitor:
                         if not was_known:
                             cur = self.runtime.presence_tracker.current(mac)
                             if cur is not None:
-                                self.runtime.presence_store.set_state(mac, cur[0], cur[1], now if seen else d["last_seen"])
+                                self.runtime.presence_store.set_state(mac, cur[0], cur[1], now if seen else d.last_seen)
                         if seen:
                             self.runtime.presence_store.set_state(mac, True, None, now)
                         if event is None:
@@ -79,13 +79,13 @@ class PresenceMonitor:
                         kind, left_at = event
                         if kind == "left":
                             left_at = left_at if left_at is not None else now  # left では常に時刻を持つ (型上の防御)
-                            self.runtime.presence_store.set_state(mac, False, left_at, d["last_seen"])
-                            self.runtime.presence_store.record_event(mac, d["name"], "left", left_at, None)
-                            asyncio.create_task(self.announce_presence(d["name"], "left", None))
+                            self.runtime.presence_store.set_state(mac, False, left_at, d.last_seen)
+                            self.runtime.presence_store.record_event(mac, d.name, "left", left_at, None)
+                            asyncio.create_task(self.announce_presence(d.name, "left", None))
                         else:
                             absence = (now - left_at) if left_at else None
-                            self.runtime.presence_store.record_event(mac, d["name"], "returned", now, absence)
-                            asyncio.create_task(self.announce_presence(d["name"], "returned", absence))
+                            self.runtime.presence_store.record_event(mac, d.name, "returned", now, absence)
+                            asyncio.create_task(self.announce_presence(d.name, "returned", absence))
             except asyncio.CancelledError:
                 raise
             except Exception:

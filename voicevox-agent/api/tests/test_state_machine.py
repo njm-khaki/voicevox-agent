@@ -4,7 +4,7 @@ import sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from app.state_machine import (AnnounceJob, InvalidTransitionError, JobEvent,
-                               AnnounceQueue, JobState)
+                               AnnounceQueue, JobMode, JobState)
 
 def test_happy_path_transitions():
     job = AnnounceJob("t1")
@@ -99,3 +99,11 @@ def test_queue_recent_sorted_by_created_at():
     b.transition(JobEvent.FAIL); q.finish(b)     # b が先に完了しても
     ids = [j.request_id for j in q.recent(10)]
     assert ids == ["ord-b", "ord-a"]             # 作成順 (新しい順) で返る
+
+
+def test_job_mode_determined_at_creation():
+    # 方式は投入時点で一度だけ確定し、表示側で再判定しない
+    assert AnnounceJob("m1").mode is JobMode.GENERATE
+    assert AnnounceJob("m2", preset_text="テストです", source="web").mode is JobMode.DIRECT
+    assert AnnounceJob("m3", preset_text="いってらっしゃい", source="presence").mode is JobMode.PRESET
+    assert AnnounceJob("m2", preset_text="テストです", source="web").display_prompt == "テストです"

@@ -12,7 +12,7 @@ if TYPE_CHECKING:
     from app.runtime import Runtime
 from app.schemas import (JST, DailyAbsenceOut, DeviceCreate, DeviceOut, DevicePut,
                          PresenceEventOut)
-from app.services.presence import normalize_mac
+from app.services.presence import DeviceRecord, normalize_mac
 
 log = logging.getLogger("voicevox_agent")
 router = APIRouter()
@@ -20,10 +20,10 @@ router = APIRouter()
 def _iso(ts: float | None) -> str | None:
     return datetime.fromtimestamp(ts, JST).isoformat(timespec="seconds") if ts else None
 
-def _device_out(d: dict) -> DeviceOut:
-    return DeviceOut(id=d["id"], mac=d["mac"], name=d["name"], is_owner=bool(d["is_owner"]),
-                     present=None if d["present"] is None else bool(d["present"]),
-                     left_at=_iso(d["left_at"]), last_seen=_iso(d["last_seen"]))
+def _device_out(d: DeviceRecord) -> DeviceOut:
+    return DeviceOut(id=d.id, mac=d.mac, name=d.name, is_owner=d.is_owner,
+                     present=d.present,
+                     left_at=_iso(d.left_at), last_seen=_iso(d.last_seen))
 
 @router.get("/api/v1/devices", response_model=list[DeviceOut], tags=["devices"])
 async def list_devices(request: Request):
@@ -44,7 +44,7 @@ def _presence_filter(runtime: Runtime, device_id: int | None, since: datetime | 
         device = runtime.presence_store.get_device(device_id)
         if device is None:
             raise HTTPException(404, f"デバイス {device_id} は登録されていません")
-        mac = device["mac"]
+        mac = device.mac
     return mac, since_ts, until_ts
 
 @router.get("/api/v1/presence/events", response_model=list[PresenceEventOut], tags=["presence"])
@@ -61,7 +61,7 @@ async def list_presence_events(request: Request, response: Response,
     """
     runtime = request.app.state.runtime
     mac, since_ts, until_ts = _presence_filter(runtime, device_id, since, until)
-    id_by_mac = {d["mac"]: d["id"] for d in runtime.presence_store.list_devices()}
+    id_by_mac = {d.mac: d.id for d in runtime.presence_store.list_devices()}
     events, total = runtime.presence_store.list_events_page(
         limit=limit, mac=mac, since=since_ts, until=until_ts, offset=offset)
     response.headers["X-Total-Count"] = str(total)
@@ -101,7 +101,7 @@ async def create_device(request: Request, body: DeviceCreate):
         device = runtime.presence_store.add_device(mac, name, body.is_owner)
     except ValueError as e:
         raise HTTPException(409, str(e))
-    log.info("device registered id=%s mac=%s name=%s owner=%s", device["id"], mac, name, body.is_owner)
+    log.info("device registered id=%s mac=%s name=%s owner=%s", device.id, mac, name, body.is_owner)
     return _device_out(device)
 
 @router.get("/api/v1/devices/{device_id}", response_model=DeviceOut, tags=["devices"])
@@ -124,7 +124,7 @@ async def replace_device(request: Request, device_id: int, body: DevicePut):
         mac = normalize_mac(body.mac)
         if mac is None:
             raise HTTPException(400, "MACアドレスの形式が不正です")
-        if mac != existing["mac"]:
+        if mac != existing.mac:
             raise HTTPException(400, "MACアドレスは変更できません (変更する場合は削除して再登録してください)")
     name = body.name.strip()
     if not name or len(name) > 50:
@@ -138,7 +138,7 @@ async def replace_device(request: Request, device_id: int, body: DevicePut):
 @router.delete("/api/v1/devices/{device_id}", status_code=204, tags=["devices"])
 async def delete_device(request: Request, device_id: int):
     runtime = request.app.state.runtime
-    mac = next((d["mac"] for d in runtime.presence_store.list_devices() if d["id"] == device_id), None)
+    mac = next((d.mac for d in runtime.presence_store.list_devices() if d.id == device_id), None)
     if mac is None or not runtime.presence_store.delete_device(device_id):
         raise HTTPException(404, "デバイスが見つかりません")
     runtime.presence_tracker.forget(mac)

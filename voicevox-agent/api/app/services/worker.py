@@ -4,7 +4,7 @@ import asyncio
 import logging
 from pathlib import Path
 
-from fastapi import HTTPException
+from app.services.errors import AnnounceError
 
 from typing import TYPE_CHECKING
 
@@ -34,7 +34,7 @@ class AnnounceWorker:
         try:
             async with asyncio.timeout(self.runtime.settings.job_timeout_sec):  # 期限は処理時間のみ (キュー待ちは含めない)
                 if req is None or speaker is None:
-                    raise HTTPException(500, "ジョブの内容が不正です (req/speaker 未設定)")
+                    raise AnnounceError(500, "ジョブの内容が不正です (req/speaker 未設定)")
                 job.transition(JobEvent.BEGIN_GENERATION)
                 job.generated_text = job.preset_text if job.preset_text else await self.generation.generate_text(req, speaker)
                 job.transition(JobEvent.BEGIN_SYNTHESIS)
@@ -42,8 +42,8 @@ class AnnounceWorker:
                 job.transition(JobEvent.BEGIN_PLAYBACK)
                 await self.playback.play(wav)
                 job.playback_succeeded = True
-        except HTTPException as e:
-            job.error_status, job.error_detail = e.status_code, str(e.detail)
+        except AnnounceError as e:
+            job.error_status, job.error_detail = e.status, e.detail
         except TimeoutError:
             job.error_status, job.error_detail = 504, f"処理がタイムアウトしました ({self.runtime.settings.job_timeout_sec}秒)"
         except InvalidTransitionError as e:  # 遷移の組み立てミスは隠さず記録する
