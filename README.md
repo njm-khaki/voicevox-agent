@@ -173,6 +173,7 @@ API内蔵のスケジューラが、毎日 **7:00（日本時間）** にジョ�
 > **一括セットアップ**: Ubuntu インストールと Wi-Fi 接続が済んでいれば、以下 1-2〜1-5 と .env 作成の大部分はスクリプトでまとめて実行できます（冪等。固定IP設定と APIキー入力は手動）。
 >
 > ```bash
+> cd voicevox-agent                    # アプリのディレクトリへ移動
 > ./scripts/setup-ubuntu.sh            # 環境構築のみ
 > ./scripts/setup-ubuntu.sh --with-ufw # ファイアウォール設定も行う
 > ./scripts/setup-ubuntu.sh --start    # 構築後に docker compose up -d --build まで実行
