@@ -154,7 +154,7 @@ bash scripts/smoke-test.sh
 4. [API設計書](api-design.md) — リソース設計とエンドポイント仕様
 5. [ADR](adr.md) — 主要な設計判断の根拠と代替案
 6. [テスト戦略](test-strategy.md) — テストの階層と運用ルール
-6. [DB設計書](database-design.md) — テーブル定義とライフサイクル
+7. [DB設計書](database-design.md) — テーブル定義とライフサイクル
 
 利用者向けの説明は [使い方ガイド](user-guide.png)、機能の一覧は [機能説明画像](features.png) を参照してください。
 
