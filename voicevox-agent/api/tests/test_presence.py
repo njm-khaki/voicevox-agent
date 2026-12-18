@@ -3,7 +3,7 @@ import sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from app.prompts import format_absence
-from app.services.presence import PresenceMonitor, PresenceStore, PresenceTracker, normalize_mac
+from app.services.presence import OwnerStatus, PresenceMonitor, PresenceStore, PresenceTracker, normalize_mac
 from app.services.presence.scan import _icmp_checksum, build_arp_request, parse_arp_frame
 from app.services.speakers import SpeakerService
 
@@ -71,10 +71,10 @@ def test_store_persistence_across_instances(tmp_path):
     s1.set_state("aa:bb:cc:dd:ee:ff", False, 1234.5, 1200.0)
     s2 = PresenceStore(db)   # コンテナ再起動を模す: 別インスタンスで開き直す
     devices = s2.list_devices()
-    assert devices[0]["mac"] == "aa:bb:cc:dd:ee:ff" and devices[0]["name"] == "Nojima"
+    assert devices[0].mac == "aa:bb:cc:dd:ee:ff" and devices[0].name == "Nojima"
     state = s2.get_state("aa:bb:cc:dd:ee:ff")
     assert state["present"] == 0 and state["left_at"] == 1234.5   # 退出時刻も保持される
-    assert s2.delete_device(d["id"]) is True
+    assert s2.delete_device(d.id) is True
     assert s2.list_devices() == []
     assert s2.delete_device(9999) is False
 
@@ -158,7 +158,7 @@ def test_monitor_loop_detects_left_and_returned(monkeypatch, tmp_path, make_runt
     assert [k for _, k, _ in announced] == ["left", "returned"]
     assert announced[0][0] == "タロウ"
     assert announced[1][2] is not None and announced[1][2] >= 0   # 外出時間が算出される
-    assert store.list_devices()[0]["present"] == 1                # 最終状態が永続化される (SQLiteは 0/1)
+    assert store.list_devices()[0].present is True                # 最終状態が永続化される
 
 def test_monitor_loop_persists_absent_baseline(monkeypatch, tmp_path, make_runtime):
     # 初回観測が「不在」のデバイスも状態を永続化する (再起動で外出時間の起点が消えない)
@@ -424,22 +424,22 @@ def test_announce_presence_neutral_text_for_other_speaker(monkeypatch, make_runt
 
 def test_store_owner_status(tmp_path):
     store = PresenceStore(tmp_path / "presence.db")
-    assert store.owner_status() == {"owners": 0, "home": 0, "unknown": 0}
+    assert store.owner_status() == OwnerStatus(owners=0, home=0, unknown=0)
     a = store.add_device("aa:bb:cc:dd:ee:41", "オーナーA", is_owner=True)
     b = store.add_device("aa:bb:cc:dd:ee:42", "オーナーB", is_owner=True)   # 複数登録可
     store.add_device("aa:bb:cc:dd:ee:43", "家族", is_owner=False)
     # 登録直後は状態未確認
-    assert store.owner_status() == {"owners": 2, "home": 0, "unknown": 2}
-    store.set_state(a["mac"], True, None, 1000.0)
-    store.set_state(b["mac"], False, 900.0, 800.0)
-    assert store.owner_status() == {"owners": 2, "home": 1, "unknown": 0}
-    store.set_state(a["mac"], False, 2000.0, 1900.0)
-    assert store.owner_status() == {"owners": 2, "home": 0, "unknown": 0}
+    assert store.owner_status() == OwnerStatus(owners=2, home=0, unknown=2)
+    store.set_state(a.mac, True, None, 1000.0)
+    store.set_state(b.mac, False, 900.0, 800.0)
+    assert store.owner_status() == OwnerStatus(owners=2, home=1, unknown=0)
+    store.set_state(a.mac, False, 2000.0, 1900.0)
+    assert store.owner_status() == OwnerStatus(owners=2, home=0, unknown=0)
     # オーナー解除・再設定
-    store.update_device(a["id"], "オーナーA", is_owner=False)
-    assert store.owner_status() == {"owners": 1, "home": 0, "unknown": 0}
-    assert store.get_device(a["id"])["is_owner"] == 0
-    assert store.get_device(b["id"])["is_owner"] == 1
+    store.update_device(a.id, "オーナーA", is_owner=False)
+    assert store.owner_status() == OwnerStatus(owners=1, home=0, unknown=0)
+    assert store.get_device(a.id).is_owner is False
+    assert store.get_device(b.id).is_owner is True
 
 def test_store_migrates_old_db_without_is_owner(tmp_path):
     import sqlite3
@@ -453,9 +453,9 @@ def test_store_migrates_old_db_without_is_owner(tmp_path):
     conn.commit(); conn.close()
     store = PresenceStore(db)
     devices = store.list_devices()
-    assert devices[0]["name"] == "旧端末" and devices[0]["is_owner"] == 0   # 既存端末は非オーナー
-    store.update_device(devices[0]["id"], "旧端末", is_owner=True)
-    assert store.owner_status()["owners"] == 1
+    assert devices[0].name == "旧端末" and devices[0].is_owner is False   # 既存端末は非オーナー
+    store.update_device(devices[0].id, "旧端末", is_owner=True)
+    assert store.owner_status().owners == 1
 
 
 def test_store_daily_absence_aggregates_by_jst_date(tmp_path):

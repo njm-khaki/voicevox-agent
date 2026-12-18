@@ -61,6 +61,7 @@ export function totalPages(total: number, perPage: number = PAGE_SIZE): number {
 
 type HistoryPage = { events: PresenceEvent[]; page: number; total: number };
 const historyMachine = createLoadMachine<HistoryPage>("presenceHistory");
+const dailyMachine = createLoadMachine<DailyAbsence[]>("dailyAbsence");
 
 export function PresenceHistory() {
   // 取得状態 (取得中 / 取得済み / エラー) はステートマシンで管理する。
@@ -73,8 +74,12 @@ export function PresenceHistory() {
   const total = loaded?.total ?? 0;
   const dispatchEvents = (event: LoadEvent<HistoryPage>) => sendChecked(eventsActor, event);
   const [devices, setDevices] = useState<Device[]>([]);
-  const [daily, setDaily] = useState<DailyAbsence[] | null>(null);
-  const [dailyError, setDailyError] = useState(false);
+  // グラフ系列も取得状態マシンで管理する。「データなし + エラー + 読み込み中」の
+  // あり得ない組み合わせをフラグで表さず、状態そのものが世界を表す
+  const [dailyState, , dailyActor] = useMachine(dailyMachine);
+  const daily = loadData(dailyState.value, dailyState.context);
+  const dailyError = dailyState.matches("error");
+  const dispatchDaily = (event: LoadEvent<DailyAbsence[]>) => sendChecked(dailyActor, event);
   const [deviceId, setDeviceId] = useState<string>("");
   const [startDate, setStartDate] = useState("");
   const [endDate, setEndDate] = useState("");
@@ -89,6 +94,7 @@ export function PresenceHistory() {
     if (error) return;
     const seq = ++loadSeqRef.current;
     dispatchEvents({ type: "LOAD" });
+    if (fetchChart) dispatchDaily({ type: "LOAD" });
     const query = { limit: PAGE_SIZE, offset: pageIndex * PAGE_SIZE,
                     ...(id ? { device_id: Number(id) } : {}), ...period };
     const range = chartRange(start, end, new Date());
@@ -104,10 +110,10 @@ export function PresenceHistory() {
     if (seq !== loadSeqRef.current) return;
     if (dailyRes) {
       if (dailyRes.data) {
-        setDaily(fillDailySeries(dailyRes.data as DailyAbsence[], range.start, range.end));
-        setDailyError(false);
+        dispatchDaily({ type: "LOADED",
+                        data: fillDailySeries(dailyRes.data as DailyAbsence[], range.start, range.end) });
       } else {
-        setDailyError(true);   // 前回のグラフは表示し続ける
+        dispatchDaily({ type: "LOAD_FAILED", message: "グラフの取得に失敗しました" });  // 前回のグラフは previous で表示し続ける
       }
     }
     const { data, error: err, response } = eventsRes;
@@ -190,7 +196,7 @@ export function PresenceHistory() {
         </div>
         {dailyError && <p className="notice error">グラフの取得に失敗しました{daily ? "（前回の表示を続けています）" : ""}</p>}
         {daily === null
-          ? <p className="empty">読み込み中…</p>
+          ? <p className="empty">{dailyError ? "グラフを表示できません。" : "読み込み中…"}</p>
           : daily.some(d => d.absence_sec > 0)
             ? <AbsenceChart series={daily} deviceMacs={devices.map(d => d.mac)} />
             : <p className="empty">この期間の外出記録はありません。</p>}

@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio
 from pathlib import Path
 
-from fastapi import HTTPException
+from app.services.errors import AnnounceError
 
 from typing import TYPE_CHECKING
 
@@ -21,11 +21,11 @@ class PlaybackService:
             proc = await asyncio.create_subprocess_exec(self.runtime.settings.playback_command, str(path),
                     stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE)
         except OSError:
-            raise HTTPException(502, f"再生コマンド {self.runtime.settings.playback_command} が実行できません (コンテナ内に存在しないか、パスが不正です)")
+            raise AnnounceError(502, f"再生コマンド {self.runtime.settings.playback_command} が実行できません (コンテナ内に存在しないか、パスが不正です)")
         try:
             _, err = await proc.communicate()
         except asyncio.CancelledError:
             proc.kill()
             raise
         if proc.returncode != 0:
-            raise HTTPException(502, f"再生に失敗しました ({self.runtime.settings.playback_command}): {err.decode()[:200]}")
+            raise AnnounceError(502, f"再生に失敗しました ({self.runtime.settings.playback_command}): {err.decode()[:200]}")

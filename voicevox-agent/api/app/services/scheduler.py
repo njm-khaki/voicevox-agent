@@ -21,6 +21,7 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from app.runtime import Runtime
 from app.schemas import AnnounceRequest, Speaker
+from app.services.presence.store import OwnerStatus
 from app.services.speakers import SpeakerService
 from app.state_machine import AnnounceJob
 
@@ -55,12 +56,22 @@ class SchedulerService:
         self.runtime = runtime
         self.speakers = SpeakerService(runtime)
 
-    def owner_gate_status(self) -> dict:
-        """目覚ましのオーナーゲート状態 (確認用)。will_run は現時点で発火したら実行されるか。"""
+    def gate_decision(self) -> tuple[bool, "OwnerStatus"]:
+        """目覚ましを実行してよいかの判定を一箇所で完結させる。
+
+        発火時と確認用ステータスの両方がこの判定だけを使い、条件を
+        それぞれで再評価しない。戻り値は (実行してよいか, オーナー在席集計)。
+        """
         status = self.runtime.presence_store.owner_status()
         will_run = (not self.runtime.settings.presence_enabled
-                    or owner_gate_allows(status["owners"], status["home"], status["unknown"]))
-        return {**status, "presence_enabled": self.runtime.settings.presence_enabled, "will_run": will_run}
+                    or owner_gate_allows(status.owners, status.home, status.unknown))
+        return will_run, status
+
+    def owner_gate_status(self) -> dict:
+        """目覚ましのオーナーゲート状態 (確認用)。will_run は現時点で発火したら実行されるか。"""
+        will_run, status = self.gate_decision()
+        return {"owners": status.owners, "home": status.home, "unknown": status.unknown,
+                "presence_enabled": self.runtime.settings.presence_enabled, "will_run": will_run}
 
     def schedule_tz(self):
         try:
@@ -74,12 +85,11 @@ class SchedulerService:
         話者は SCHEDULE_SPEAKER_NAME が未指定なら毎回ランダムに選ぶ。
         VOICEVOX が一時的に応答しない場合は 5 分間隔で最大3回まで再試行する。
         オーナー端末が登録されていて全て外出中の場合は実行しない (不在時OFF)。"""
-        if self.runtime.settings.presence_enabled:
-            status = self.runtime.presence_store.owner_status()
-            if not owner_gate_allows(status["owners"], status["home"], status["unknown"]):
-                log.info("schedule: オーナー端末が全て外出中のため目覚ましを実行しません (owners=%d)",
-                         status["owners"])
-                return
+        will_run, status = self.gate_decision()
+        if not will_run:
+            log.info("schedule: オーナー端末が全て外出中のため目覚ましを実行しません (owners=%d)",
+                     status.owners)
+            return
         speaker = None
         for attempt in range(3):
             try:

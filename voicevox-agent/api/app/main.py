@@ -63,7 +63,7 @@ async def lifespan(app: FastAPI):
                  settings.presence_scan_interval_sec, settings.presence_leave_aging_sec,
                  settings.presence_return_confirm_scans, settings.presence_db_path)
     if settings.schedule_enabled:
-        owners = runtime.presence_store.owner_status()["owners"]
+        owners = runtime.presence_store.owner_status().owners
         log.info("schedule enabled: daily %02d:%02d (%s) speaker=%s owner_devices=%d%s",
                  settings.schedule_hour, settings.schedule_minute, settings.schedule_timezone,
                  settings.schedule_speaker_name or "ランダム", owners,

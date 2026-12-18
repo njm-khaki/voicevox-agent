@@ -3,7 +3,7 @@ from __future__ import annotations
 import logging
 import re
 
-from fastapi import HTTPException
+from app.services.errors import AnnounceError
 
 from app.config import settings as _default_settings
 from app.prompts import SPEAKABLE_RULES, character_profile
@@ -59,19 +59,19 @@ class GenerationService:
         try:
             r = await self.runtime.http.post(url, json=body, headers={"x-goog-api-key": self.runtime.settings.gemini_api_key})
         except Exception as e:
-            raise HTTPException(502, f"Gemini API に接続できません: {e}")
+            raise AnnounceError(502, f"Gemini API に接続できません: {e}")
         if r.status_code in (401, 403):
-            raise HTTPException(503, "GEMINI_API_KEY が無効です (.env を確認してください)")
+            raise AnnounceError(503, "GEMINI_API_KEY が無効です (.env を確認してください)")
         if r.status_code == 404:
-            raise HTTPException(502, f"モデル {self.runtime.settings.gemini_model} が見つかりません (.env の GEMINI_MODEL を確認してください)")
+            raise AnnounceError(502, f"モデル {self.runtime.settings.gemini_model} が見つかりません (.env の GEMINI_MODEL を確認してください)")
         if r.is_error:
-            raise HTTPException(502, f"Gemini API でエラーが発生しました ({r.status_code}): {r.text[:300]}")
+            raise AnnounceError(502, f"Gemini API でエラーが発生しました ({r.status_code}): {r.text[:300]}")
         data = r.json()
         if data.get("promptFeedback", {}).get("blockReason"):
-            raise HTTPException(502, f"Gemini API にブロックされました: {data['promptFeedback']['blockReason']}")
+            raise AnnounceError(502, f"Gemini API にブロックされました: {data['promptFeedback']['blockReason']}")
         candidates = data.get("candidates") or []
         if not candidates:
-            raise HTTPException(502, "Gemini API が候補を返しませんでした")
+            raise AnnounceError(502, "Gemini API が候補を返しませんでした")
         # finishReason を必ず確認する。これを見ないと、トークン上限やセーフティで
         # 途中終了した文章を「完成した原稿」として読み上げてしまう (実機で発生)
         reason = candidates[0].get("finishReason")
@@ -81,10 +81,10 @@ class GenerationService:
                  reason, usage.get("promptTokenCount"), usage.get("thoughtsTokenCount"),
                  usage.get("candidatesTokenCount"), usage.get("totalTokenCount"))
         if reason == "MAX_TOKENS":
-            raise HTTPException(502, "Gemini の出力トークン上限に達し、文章が途中で終了しました"
+            raise AnnounceError(502, "Gemini の出力トークン上限に達し、文章が途中で終了しました"
                                      " (.env の GEMINI_MAX_OUTPUT_TOKENS を増やすか、短めの原稿を依頼してください)")
         if reason not in (None, "STOP"):
-            raise HTTPException(502, f"Gemini が生成を途中で停止しました (理由: {reason})")
+            raise AnnounceError(502, f"Gemini が生成を途中で停止しました (理由: {reason})")
         parts = candidates[0].get("content", {}).get("parts", [])
         # 切り分け用にパーツの種別を記録する (検索ON時の Hydrogen で text が無い応答が返る事例がある)
         kinds: list[str] = []
@@ -108,7 +108,7 @@ class GenerationService:
         """ユーザー入力をそのまま投げず、(a)話し方 (b)読み上げルール (c)依頼内容 を分離して渡す。
         こうすることで、依頼文の言い回しが本文に混ざったり、記号類で合成が崩れたりするのを防ぐ。"""
         if not self.runtime.settings.gemini_api_key:
-            raise HTTPException(503, "GEMINI_API_KEY が未設定です (.env を確認してください)")
+            raise AnnounceError(503, "GEMINI_API_KEY が未設定です (.env を確認してください)")
         system = (
             "あなたは音声読み上げ原稿のライターです。\n"
             f"【読み上げるキャラクター】{speaker.name}（スタイル: {speaker.style_name}）\n"
@@ -118,7 +118,7 @@ class GenerationService:
         )
         if req.extra_instruction: system += f"\n【追加の口調指示】{req.extra_instruction}"
         if not req.prompt:
-            raise HTTPException(500, "内部エラーが発生しました: 生成モードで prompt が未指定です")
+            raise AnnounceError(500, "内部エラーが発生しました: 生成モードで prompt が未指定です")
         # ユーザー入力は「依頼内容」として明示的に区切って渡す (入力文そのものを読み上げさせない)
         user = (
             "次の【依頼内容】に沿って、キャラクターが読み上げる原稿を作成してください。\n"
@@ -126,6 +126,6 @@ class GenerationService:
             f"【依頼内容】\n{req.prompt}"
         )
         text = await self.run_gemini(system, user, use_search=req.use_search is not False)
-        if not text: raise HTTPException(502, "Geminiが空の文章を返しました")
+        if not text: raise AnnounceError(502, "Geminiが空の文章を返しました")
         return _trim_at_sentence(text, self.runtime.settings.max_text_chars)
 

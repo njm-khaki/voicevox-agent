@@ -464,8 +464,8 @@ def test_daily_absence_endpoint(client, main_mod):
     jst = timezone(timedelta(hours=9))
     d = client.app.state.runtime.presence_store.add_device("aa:bb:cc:dd:ee:77", "のじま")
     t = datetime(2026, 12, 15, 19, 0, tzinfo=jst).timestamp()
-    client.app.state.runtime.presence_store.record_event(d["mac"], "のじま", "returned", t, 8 * 3600.0)
-    r = client.get("/api/v1/presence/absence/daily", params={"device_id": d["id"]})
+    client.app.state.runtime.presence_store.record_event(d.mac, "のじま", "returned", t, 8 * 3600.0)
+    r = client.get("/api/v1/presence/absence/daily", params={"device_id": d.id})
     assert r.status_code == 200
     assert r.json() == [{"date": "2026-12-15", "absence_sec": 28800.0, "count": 1, "intervals": [[660.0, 1140.0]], "devices": [{"mac": "aa:bb:cc:dd:ee:77", "name": "のじま", "intervals": [[660.0, 1140.0]]}]}]
     assert client.get("/api/v1/presence/absence/daily",

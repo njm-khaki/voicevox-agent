@@ -7,6 +7,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from app.config import Settings
 from app.services.scheduler import SchedulerService, compute_next_fire, owner_gate_allows, parse_hhmm
+from app.services.presence import OwnerStatus
 from app.services.speakers import SpeakerService
 
 TZ = ZoneInfo("Asia/Tokyo")
@@ -124,15 +125,15 @@ def test_fire_scheduled_announce_owner_gate(monkeypatch, make_runtime):
         monkeypatch.setattr(service.runtime.presence_store, "owner_status", lambda: status)
 
     # 全オーナー端末が外出中 → 実行しない
-    set_owner_status({"owners": 2, "home": 0, "unknown": 0})
+    set_owner_status(OwnerStatus(owners=2, home=0, unknown=0))
     _aio.run(service.fire_scheduled_announce())
     assert submitted == []
     # 1台でも在室 → 実行する
-    set_owner_status({"owners": 2, "home": 1, "unknown": 0})
+    set_owner_status(OwnerStatus(owners=2, home=1, unknown=0))
     _aio.run(service.fire_scheduled_announce())
     assert len(submitted) == 1
     # 状態未確認のオーナー端末がある → 実行する (鳴らなさすぎ防止)
-    set_owner_status({"owners": 1, "home": 0, "unknown": 1})
+    set_owner_status(OwnerStatus(owners=1, home=0, unknown=1))
     _aio.run(service.fire_scheduled_announce())
     assert len(submitted) == 2
     # 入退室監視が無効なら在席状態は古い可能性があるためゲートしない

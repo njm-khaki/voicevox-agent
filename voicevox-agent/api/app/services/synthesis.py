@@ -6,7 +6,7 @@ import uuid
 import wave
 from pathlib import Path
 
-from fastapi import HTTPException
+from app.services.errors import AnnounceError
 
 from typing import TYPE_CHECKING
 
@@ -68,15 +68,15 @@ class SynthesisService:
         try:
             q = await h.post(f"{self.runtime.settings.voicevox_url}/audio_query", params={"text": text, "speaker": speaker_id})
             if q.status_code == 400 or q.status_code == 422:
-                raise HTTPException(400, f"speaker_id={speaker_id} は存在しないか、文章が不正です")
+                raise AnnounceError(400, f"speaker_id={speaker_id} は存在しないか、文章が不正です")
             q.raise_for_status()
             query = q.json(); query["speedScale"] = speed
             s = await h.post(f"{self.runtime.settings.voicevox_url}/synthesis", params={"speaker": speaker_id}, json=query)
             s.raise_for_status()
-        except HTTPException:
+        except AnnounceError:
             raise
         except Exception as e:
-            raise HTTPException(502, f"VOICEVOX Engine での合成に失敗しました: {e}")
+            raise AnnounceError(502, f"VOICEVOX Engine での合成に失敗しました: {e}")
         return s.content
 
     async def synthesize(self, text: str, speaker_id: int, speed: float) -> Path:
@@ -86,7 +86,7 @@ class SynthesisService:
         短文 (1断片) の場合は従来どおり1回の合成で返す。
         """
         if not text.strip():
-            raise HTTPException(502, "合成する文章が空です")
+            raise AnnounceError(502, "合成する文章が空です")
         chunks = split_text_for_synthesis(text, self.runtime.settings.synthesis_chunk_chars)
         if len(chunks) > 1:
             log.info("synthesis split into %d chunks (chars=%s)", len(chunks), [len(c) for c in chunks])
